@@ -1068,6 +1068,92 @@ class CandidateGateTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             self.assertEqual([path.read_bytes() for path in (base, proposed, decisions)], originals)
 
+    def test_evidence_snapshot_decisions_detect_replaced_bytes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            base, proposed, decisions = (root / name for name in
+                                         ("base.csv", "candidate.csv", "decisions.json"))
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            proposed.write_text(metadata.table_to_csv(candidates), encoding="utf-8")
+            manifest = self._write_near_review_manifest(root, ["原始文章"])
+            args = ["--base", str(base), "--candidates", str(proposed),
+                    "--evidence-manifest", str(manifest), "--json"]
+            def run(*extra):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(gate.main(args + list(extra)), 0)
+                return json.loads(out.getvalue())
+            original = run("--evidence-review-packet")["EvidenceReviewPacket"]["Candidates"][0]
+            self.assertEqual(original["ArticleSha256"],
+                             hashlib.sha256("原始文章".encode()).hexdigest())
+            entry = self._metadata_decision("New", candidates, decision="ACCEPT_EVIDENCE")
+            entry.pop("metadata_snapshot_id")
+            entry["evidence_snapshot_id"] = original["EvidenceSnapshotId"]
+            decisions.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                                 encoding="utf-8")
+            matched = run("--evidence-decisions", str(decisions))["EvidenceDecisionAudit"]
+            self.assertEqual(matched["Status"], "SNAPSHOTS_MATCHED")
+            self.assertFalse(matched["Approved"])
+            self.assertFalse(matched["ReviewerIdentityVerified"])
+            self._write_near_review_manifest(root, ["替換文章"])
+            result = run("--evidence-review-packet", "--evidence-decisions", str(decisions))
+            changed = result["EvidenceReviewPacket"]["Candidates"][0]
+            self.assertEqual(changed["MetadataSnapshotId"], original["MetadataSnapshotId"])
+            self.assertNotEqual(changed["EvidenceSnapshotId"], original["EvidenceSnapshotId"])
+            self.assertEqual(result["EvidenceDecisionAudit"]["StaleLabels"], ["New"])
+            self.assertFalse(result["Approved"])
+
+    def test_evidence_snapshot_fails_closed_on_unverified_bytes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            manifest = self._write_near_review_manifest(root, ["原始文章"])
+            baseline = gate.audit_local_article_evidence(candidates, manifest)
+            self.assertNotIn("VerifiedCandidateArticleBindings", baseline)
+            (root / "near0.txt").write_text("未更新雜湊", encoding="utf-8")
+            with self.assertRaisesRegex(metadata.MetadataError, "sha256 mismatch"):
+                gate.audit_local_article_evidence(candidates, manifest,
+                                                  include_candidate_bindings=True)
+
+    def test_evidence_snapshot_scope_and_decision_schema_are_separate(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            manifest = self._write_near_review_manifest(root, ["文章", "其他文章"])
+            meta = gate.build_proposal_review_packet(self.base, candidates)
+            def packet():
+                verified = gate.audit_local_article_evidence(
+                    candidates, manifest, include_candidate_bindings=True)
+                return gate._build_evidence_review_packet(
+                    meta, verified["VerifiedCandidateArticleBindings"])
+            first = packet()
+            self._write_near_review_manifest(root, ["文章", "不同的其他文章"])
+            self.assertEqual(first, packet())
+            path = root / "decisions.json"
+            entry = self._metadata_decision("New", candidates)
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate._audit_snapshot_decisions(first, path, evidence_bound=True)
+            entry.pop("metadata_snapshot_id")
+            entry["evidence_snapshot_id"] = first["Candidates"][0]["EvidenceSnapshotId"]
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate._audit_snapshot_decisions(first, path, evidence_bound=True)
+
+    def test_evidence_snapshot_cli_requires_offline_manifest_and_json(self):
+        for flags in (["--evidence-review-packet", "--json"],
+                      ["--evidence-decisions", "decisions.json", "--json"],
+                      ["--evidence-review-packet", "--evidence-manifest", "manifest.json"],
+                      ["--evidence-review-packet", "--json", "--evidence-manifest", "manifest.json",
+                       "--ollama-model", "test:local"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    gate.main(["--candidates", "not-read.csv", *flags])
+                self.assertEqual(raised.exception.code, 2)
+
     def test_graph_cli_requires_pair_of_graph_arguments(self):
         with TemporaryDirectory() as directory:
             for flag in ("--base-tree", "--edges"):
