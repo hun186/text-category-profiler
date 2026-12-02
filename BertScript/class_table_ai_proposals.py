@@ -114,6 +114,63 @@ def audit_proposals(
 
 
 
+REVIEW_PACKET_FIELDS = ("CT", "Explanation", "Notes")
+MAX_REVIEW_PACKET_CANDIDATES = 100
+MAX_REVIEW_PACKET_CHARS = 500_000
+
+
+def build_proposal_review_packet(
+    base: dict[str, dict[str, str]],
+    candidates: dict[str, dict[str, str]],
+) -> dict[str, object]:
+    """Create a deterministic human-review snapshot, never an approval token.
+
+    Bind only the proposed metadata and the existing row for each label.
+    This does not bind the entire taxonomy, graph, or article evidence.
+    """
+    audit_proposals(base, candidates)
+    if len(candidates) > MAX_REVIEW_PACKET_CANDIDATES:
+        raise MetadataError("review packet exceeds candidate count budget")
+    items = []
+    total_chars = 0
+    for label in sorted(candidates):
+        proposed = {field: candidates[label][field] for field in REVIEW_PACKET_FIELDS}
+        existing = (
+            {field: base[label][field] for field in REVIEW_PACKET_FIELDS}
+            if label in base else None
+        )
+        total_chars += len(label) + sum(map(len, proposed.values()))
+        if existing is not None:
+            total_chars += sum(map(len, existing.values()))
+        if total_chars > MAX_REVIEW_PACKET_CHARS:
+            raise MetadataError("review packet exceeds metadata character budget")
+        payload = ["BL002_METADATA_REVIEW_V1", label, existing, proposed]
+        identity = hashlib.sha256(json.dumps(
+            payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+        ).encode("ascii")).hexdigest()
+        kind, _ = parse_provenance(proposed["Notes"], label)
+        items.append({
+            "ClassLabel": label,
+            "ProposalKind": kind,
+            "MetadataSnapshotId": identity,
+            "Existing": existing,
+            "Proposed": proposed,
+            "ChangedFields": [
+                field for field in REVIEW_PACKET_FIELDS
+                if existing is None or existing[field] != proposed[field]
+            ],
+            "HumanReviewRequired": True,
+            "Approved": False,
+        })
+    return {
+        "SchemaVersion": 1,
+        "Scope": "CANDIDATE_AND_EXISTING_LABEL_METADATA_ONLY",
+        "HumanReviewRequired": True,
+        "Approved": False,
+        "Candidates": items,
+    }
+
+
 def _read_edge_rows(path: str | Path) -> list[tuple[str, str, str]]:
     """Read edge identities (parent, child, relation); date/notes are not identity.
 
@@ -483,6 +540,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", type=Path, default=DEFAULT_CSV)
     parser.add_argument("--candidates", type=Path, required=True)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--review-packet", action="store_true",
+                        help="Include private metadata before/after snapshots; requires --json")
     parser.add_argument("--base-tree", type=Path)
     parser.add_argument("--edges", type=Path)
     parser.add_argument("--evidence-manifest", type=Path)
@@ -500,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ollama-num-ctx", type=int)
     parser.add_argument("--semantic-review-mode", choices=("all", "lexical_review_required"))
     args = parser.parse_args(argv)
+    if args.review_packet and not args.json:
+        parser.error("--review-packet requires --json")
     reviewer = None
     if args.ollama_model is None:
         if args.allow_local_model_review or any(value is not None for value in (
@@ -531,7 +592,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--review-text requires --evidence-manifest")
     try:
         candidates = load_class_table(args.candidates)
-        report = audit_proposals(load_class_table(args.base), candidates)
+        base = load_class_table(args.base)
+        report = audit_proposals(base, candidates)
+        if args.review_packet:
+            report["MetadataReviewPacket"] = build_proposal_review_packet(base, candidates)
         # Optional graph validation must also precede any model transmission.
         if reviewer is not None and args.base_tree is not None:
             report.update(audit_proposed_graph_nodes(
