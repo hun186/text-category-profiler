@@ -52,7 +52,7 @@
 | `DatasetConverter/` | 資料集轉換與樣本處理；內部依 `core/`、`sources/`、`adapters/` 分流 | 修改輸入資料轉 TSV／SQLite／分類資料集流程 |
 | `BertScript/` | BERT／XLM 分類、結果合併、視覺化 | 修改模型訓練／推論、分類結果合併或 Dash 視覺化 |
 | `ClassesTree/` | 類別樹與標籤工具；`data/TopicTree.csv` 為類別關係、`data/ClassTable.csv` 為中文名稱／說明／備註的獨立權威檔 | 修改 taxonomy、label tree、顯示 metadata、圖形視覺化 |
-| `TextClassificationDatasetOptimization/` | AI 代理人提示模板、taxonomy 擴充、來源索引、訓練集 PoC 與正文抓取工具 | 盤點類別缺口、連結當前議題、建立／驗證訓練文本 |
+| `TextClassificationDatasetOptimization/` | 保留主系統訓練集 PoC、推論結果評估及文件；AI 提詞、正文取得、AI 專用審核及自我迭代歸 Auto-Collector | 主系統只負責通用 taxonomy 使用與資料契約；不得重新引入爬文或 AI 工作流 |
 | `text_category_profiler/` | 依 `core`、`data`、`concurrency`、`pipeline`、`text`、`visualization`、`integrations` 分流的共用 utilities | 修改跨模組共用行為、檔案系統、SQLite、多程序或外部整合工具 |
 | `tests/` | 不依賴模型/資料的輕量功能測試 | 修改 console helper、README/requirements 契約或可無副作用測試的 utility |
 | `.codex/` | Codex current-state 記憶與路由 | 任務前後同步專案事實、流程、架構與契約 |
@@ -102,3 +102,5 @@
 - [ ] 哪些 sample/data 應留在 Git，哪些應移出或加入 ignore。
 - [ ] `BertScript/` 中第三方 BERT/Dash 範例內容與本專案維護邊界。
 - [ ] 是否仍需要 README 中原本描述的 SRA／RAG 專案資訊，或該內容屬於錯置文件。
+
+**ATEI 跨專案邊界（2026-12-02）：** `hun186/text-category-profiler-auto-collector` 的 `TextClassificationDatasetOptimization/ChatGPT提問模板/2-1.TopicTree_old.csv`、`2-2.ClassTable_old.csv` 為 AI 擴增的持續迭代基準；主系統原有 `ClassesTree/data/` 與既有 CLI 不變。規劃明確設定的外部已提交雙表快照載入、衝突診斷及 per-run 固定有效版本；未實作前不得宣稱自動同步。AI 專用功能先移植並驗收，才另案移除本 repo 舊實作。
