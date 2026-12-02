@@ -297,6 +297,86 @@ def _unique_evidence_json_object(pairs: list[tuple[str, object]]) -> dict[str, o
     return result
 
 
+MAX_DECISION_BYTES = 1_000_000
+METADATA_DECISIONS = ("ACCEPT_METADATA", "REJECT", "NEEDS_REVISION")
+
+
+def audit_metadata_decisions(base: dict[str, dict[str, str]],
+                             candidates: dict[str, dict[str, str]],
+                             path: str | Path) -> dict[str, object]:
+    """Read an external decision file and compare against live metadata.
+
+    Decision claims are not authenticated. Even ACCEPT_METADATA is only a
+    metadata-scope opinion, never authorization to apply a taxonomy change.
+    """
+    packet = build_proposal_review_packet(base, candidates)
+    expected = {item["ClassLabel"]: item["MetadataSnapshotId"]
+                for item in packet["Candidates"]}
+    with Path(path).open("rb") as handle:
+        raw = handle.read(MAX_DECISION_BYTES + 1)
+    if len(raw) > MAX_DECISION_BYTES:
+        raise MetadataError("metadata decision file exceeds byte budget")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"),
+                          object_pairs_hook=_unique_evidence_json_object)
+    except (ValueError, RecursionError) as exc:
+        raise MetadataError("invalid metadata decision JSON") from exc
+    if (not isinstance(data, dict) or set(data) != {"schema_version", "decisions"}
+            or type(data["schema_version"]) is not int or data["schema_version"] != 1
+            or not isinstance(data["decisions"], list)
+            or len(data["decisions"]) > MAX_REVIEW_PACKET_CANDIDATES):
+        raise MetadataError("invalid metadata decision file schema")
+    seen = set()
+    matched, stale, unknown = [], [], []
+    for entry in data["decisions"]:
+        if not isinstance(entry, dict) or set(entry) != {
+            "class_label", "metadata_snapshot_id", "decision", "reviewer", "date", "reason"
+        }:
+            raise MetadataError("invalid metadata decision fields")
+        limits = {"class_label": 4096, "metadata_snapshot_id": 64,
+                  "decision": 32, "reviewer": 120, "date": 10, "reason": 2000}
+        if any(not isinstance(entry[key], str) or not entry[key].strip()
+               or len(entry[key]) > limit for key, limit in limits.items()):
+            raise MetadataError("invalid metadata decision field value")
+        label = entry["class_label"]
+        if label in seen:
+            raise MetadataError("duplicate metadata decision label")
+        seen.add(label)
+        if (not SHA256_PATTERN.fullmatch(entry["metadata_snapshot_id"])
+                or entry["decision"] not in METADATA_DECISIONS):
+            raise MetadataError("invalid snapshot ID or decision")
+        try:
+            if date.fromisoformat(entry["date"]).isoformat() != entry["date"]:
+                raise ValueError("noncanonical date")
+        except ValueError as exc:
+            raise MetadataError("invalid metadata decision date") from exc
+        if label not in expected:
+            unknown.append(label)
+        elif entry["metadata_snapshot_id"] != expected[label]:
+            stale.append(label)
+        else:
+            matched.append({"ClassLabel": label,
+                            "MetadataSnapshotId": entry["metadata_snapshot_id"],
+                            "ClaimedDecision": entry["decision"],
+                            "ClaimedReviewer": entry["reviewer"],
+                            "ClaimedDate": entry["date"],
+                            "Reason": entry["reason"]})
+    missing = sorted(set(expected) - seen)
+    return {
+        "SchemaVersion": 1,
+        "Scope": "CANDIDATE_AND_EXISTING_LABEL_METADATA_ONLY",
+        "Status": "REVIEW_REQUIRED" if stale or unknown or missing else "SNAPSHOTS_MATCHED",
+        "MatchedDecisions": sorted(matched, key=lambda item: item["ClassLabel"]),
+        "StaleLabels": sorted(stale),
+        "UnknownLabels": sorted(unknown),
+        "MissingLabels": missing,
+        "ReviewerIdentityVerified": False,
+        "HumanReviewRequired": True,
+        "Approved": False,
+        "AuthoritativeFilesModified": False,
+    }
+
+
 def audit_local_article_evidence(
     candidates: dict[str, dict[str, str]], manifest_path: str | Path, *,
     review_text: bool = False, review_near_duplicates: bool = False,
@@ -542,6 +622,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--review-packet", action="store_true",
                         help="Include private metadata before/after snapshots; requires --json")
+    parser.add_argument("--metadata-decisions", type=Path,
+                        help="Read-only audit of external metadata decisions; requires --json")
     parser.add_argument("--base-tree", type=Path)
     parser.add_argument("--edges", type=Path)
     parser.add_argument("--evidence-manifest", type=Path)
@@ -561,6 +643,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.review_packet and not args.json:
         parser.error("--review-packet requires --json")
+    if args.metadata_decisions is not None and not args.json:
+        parser.error("--metadata-decisions requires --json")
     reviewer = None
     if args.ollama_model is None:
         if args.allow_local_model_review or any(value is not None for value in (
@@ -596,6 +680,9 @@ def main(argv: list[str] | None = None) -> int:
         report = audit_proposals(base, candidates)
         if args.review_packet:
             report["MetadataReviewPacket"] = build_proposal_review_packet(base, candidates)
+        if args.metadata_decisions is not None:
+            report["MetadataDecisionAudit"] = audit_metadata_decisions(
+                base, candidates, args.metadata_decisions)
         # Optional graph validation must also precede any model transmission.
         if reviewer is not None and args.base_tree is not None:
             report.update(audit_proposed_graph_nodes(
