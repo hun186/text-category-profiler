@@ -909,6 +909,73 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2)
                 factory.assert_not_called()
 
+    def test_metadata_review_packet_is_deterministic_and_read_only(self):
+        candidates = {
+            "New": row("新增", "新說明", note()),
+            "Existing": row("既有中文", "新說明", note(kind="AI補充")),
+        }
+        snapshot = {key: value.copy() for key, value in candidates.items()}
+        packet = gate.build_proposal_review_packet(self.base, candidates)
+        self.assertEqual(packet, gate.build_proposal_review_packet(
+            self.base, dict(reversed(list(candidates.items())))))
+        existing, new = packet["Candidates"]
+        self.assertEqual(existing["ClassLabel"], "Existing")
+        self.assertEqual(existing["Existing"], self.base["Existing"])
+        self.assertEqual(existing["ChangedFields"], ["Explanation", "Notes"])
+        self.assertIsNone(new["Existing"])
+        self.assertEqual(new["ChangedFields"], ["CT", "Explanation", "Notes"])
+        self.assertTrue(packet["HumanReviewRequired"])
+        self.assertFalse(packet["Approved"])
+        self.assertFalse(existing["Approved"])
+        existing["Proposed"]["CT"] = "local modification"
+        existing["Existing"]["CT"] = "local modification"
+        self.assertEqual(candidates, snapshot)
+        self.assertEqual(self.base, self.snapshot)
+
+    def test_metadata_snapshot_changes_with_candidate_or_current_row(self):
+        candidates = {"Existing": row("既有中文", "新說明", note(kind="AI補充"))}
+        def identity(base, proposal):
+            return gate.build_proposal_review_packet(base, proposal)["Candidates"][0]["MetadataSnapshotId"]
+        original = identity(self.base, candidates)
+        changed = {"Existing": {**candidates["Existing"], "Explanation": "另一個說明"}}
+        self.assertNotEqual(original, identity(self.base, changed))
+        changed_base = {"Existing": {**self.base["Existing"], "Notes": "已更新"}}
+        self.assertNotEqual(original, identity(changed_base, candidates))
+        self.assertEqual(original, identity({**self.base, "Unrelated": row("其他")}, candidates))
+
+    def test_metadata_review_packet_rejects_invalid_provenance_and_bounds(self):
+        with self.assertRaises(metadata.MetadataError):
+            gate.build_proposal_review_packet(self.base, {"New": row("新增")})
+        candidates = {f"New{i}": row("新增", notes=note())
+                      for i in range(gate.MAX_REVIEW_PACKET_CANDIDATES + 1)}
+        with self.assertRaisesRegex(metadata.MetadataError, "count budget"):
+            gate.build_proposal_review_packet(self.base, candidates)
+        with self.assertRaisesRegex(metadata.MetadataError, "character budget"):
+            gate.build_proposal_review_packet(self.base, {
+                "New": row("新增", "x" * gate.MAX_REVIEW_PACKET_CHARS, note())})
+
+    def test_metadata_review_packet_cli_is_opt_in_and_read_only(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidates = root / "base.csv", root / "candidates.csv"
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            candidates.write_text(metadata.table_to_csv({
+                "New": row("新增", notes=note()),
+            }), encoding="utf-8")
+            original = (base.read_bytes(), candidates.read_bytes())
+            args = ["--base", str(base), "--candidates", str(candidates)]
+            for flags in (["--json"], ["--json", "--review-packet"]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(gate.main(args + flags), 0)
+                result = json.loads(out.getvalue())
+                self.assertEqual("MetadataReviewPacket" in result, "--review-packet" in flags)
+                self.assertFalse(result["Approved"])
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gate.main(args + ["--review-packet"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual((base.read_bytes(), candidates.read_bytes()), original)
+
     def test_graph_cli_requires_pair_of_graph_arguments(self):
         with TemporaryDirectory() as directory:
             for flag in ("--base-tree", "--edges"):
