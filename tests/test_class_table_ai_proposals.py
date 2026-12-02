@@ -976,6 +976,98 @@ class CandidateGateTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             self.assertEqual((base.read_bytes(), candidates.read_bytes()), original)
 
+    def _metadata_decision(self, label, candidates, **overrides):
+        item = next(item for item in gate.build_proposal_review_packet(
+            self.base, candidates)["Candidates"] if item["ClassLabel"] == label)
+        return {"class_label": label, "metadata_snapshot_id": item["MetadataSnapshotId"],
+                "decision": "ACCEPT_METADATA", "reviewer": "reviewer-1",
+                "date": "2026-12-02", "reason": "metadata checked", **overrides}
+
+    def test_metadata_decisions_match_but_never_approve(self):
+        candidates = {"New": row("新增", notes=note())}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [
+                self._metadata_decision("New", candidates)]}), encoding="utf-8")
+            before = path.read_bytes()
+            result = gate.audit_metadata_decisions(self.base, candidates, path)
+            self.assertEqual(result["Status"], "SNAPSHOTS_MATCHED")
+            self.assertEqual(result["MatchedDecisions"][0]["ClaimedDecision"], "ACCEPT_METADATA")
+            self.assertFalse(result["ReviewerIdentityVerified"])
+            self.assertTrue(result["HumanReviewRequired"])
+            self.assertFalse(result["Approved"])
+            self.assertFalse(result["AuthoritativeFilesModified"])
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(self.base, self.snapshot)
+
+    def test_metadata_decisions_distinguish_stale_unknown_missing(self):
+        candidates = {"New": row("新增", notes=note()),
+                      "Existing": row("既有中文", notes=note(kind="AI補充"))}
+        first = self._metadata_decision("Existing", candidates)
+        unknown = {**first, "class_label": "Removed"}
+        changed_base = {"Existing": {**self.base["Existing"], "Notes": "changed"}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [
+                first, unknown]}), encoding="utf-8")
+            result = gate.audit_metadata_decisions(changed_base, candidates, path)
+            self.assertEqual(result["Status"], "REVIEW_REQUIRED")
+            self.assertEqual(result["StaleLabels"], ["Existing"])
+            self.assertEqual(result["UnknownLabels"], ["Removed"])
+            self.assertEqual(result["MissingLabels"], ["New"])
+            self.assertEqual(result["MatchedDecisions"], [])
+            self.assertFalse(result["Approved"])
+
+    def test_metadata_decisions_reject_bad_schema_and_duplicate_labels(self):
+        candidates = {"New": row("新增", notes=note())}
+        good = self._metadata_decision("New", candidates)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            for value in (
+                {"schema_version": True, "decisions": [good]},
+                {"schema_version": 1, "decisions": [good, good]},
+                {"schema_version": 1, "decisions": [{**good, "decision": "APPROVED"}]},
+                {"schema_version": 1, "decisions": [{**good, "date": "2026-02-30"}]},
+                {"schema_version": 1, "decisions": [{**good, "metadata_snapshot_id": "bad"}]},
+                {"schema_version": 1, "decisions": [{**good, "reviewer": ""}]},
+                {"schema_version": 1, "decisions": [{**good, "approved": True}]},
+            ):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    with self.assertRaises(metadata.MetadataError):
+                        gate.audit_metadata_decisions(self.base, candidates, path)
+            path.write_text('{"schema_version":1,"schema_version":1,"decisions":[]}',
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate.audit_metadata_decisions(self.base, candidates, path)
+            path.write_bytes(b"x" * (gate.MAX_DECISION_BYTES + 1))
+            with self.assertRaisesRegex(metadata.MetadataError, "byte budget"):
+                gate.audit_metadata_decisions(self.base, candidates, path)
+
+    def test_metadata_decisions_cli_requires_json_and_preserves_inputs(self):
+        candidates = {"New": row("新增", notes=note())}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, proposed, decisions = (root / name for name in
+                                         ("base.csv", "candidate.csv", "decisions.json"))
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            proposed.write_text(metadata.table_to_csv(candidates), encoding="utf-8")
+            decisions.write_text(json.dumps({"schema_version": 1, "decisions": [
+                self._metadata_decision("New", candidates)]}), encoding="utf-8")
+            originals = [path.read_bytes() for path in (base, proposed, decisions)]
+            args = ["--base", str(base), "--candidates", str(proposed),
+                    "--metadata-decisions", str(decisions)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(gate.main(args + ["--json"]), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["MetadataDecisionAudit"]["Status"], "SNAPSHOTS_MATCHED")
+            self.assertFalse(result["Approved"])
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gate.main(args)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual([path.read_bytes() for path in (base, proposed, decisions)], originals)
+
     def test_graph_cli_requires_pair_of_graph_arguments(self):
         with TemporaryDirectory() as directory:
             for flag in ("--base-tree", "--edges"):
