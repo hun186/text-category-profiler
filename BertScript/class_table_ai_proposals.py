@@ -309,9 +309,15 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
     Decision claims are not authenticated. Even ACCEPT_METADATA is only a
     metadata-scope opinion, never authorization to apply a taxonomy change.
     """
-    packet = build_proposal_review_packet(base, candidates)
-    expected = {item["ClassLabel"]: item["MetadataSnapshotId"]
-                for item in packet["Candidates"]}
+    return _audit_snapshot_decisions(build_proposal_review_packet(base, candidates), path)
+
+
+def _audit_snapshot_decisions(packet: dict[str, object], path: str | Path, *,
+                              evidence_bound: bool = False) -> dict[str, object]:
+    id_key = "EvidenceSnapshotId" if evidence_bound else "MetadataSnapshotId"
+    file_id_key = "evidence_snapshot_id" if evidence_bound else "metadata_snapshot_id"
+    allowed = ("ACCEPT_EVIDENCE", "REJECT", "NEEDS_REVISION") if evidence_bound else METADATA_DECISIONS
+    expected = {item["ClassLabel"]: item[id_key] for item in packet["Candidates"]}
     with Path(path).open("rb") as handle:
         raw = handle.read(MAX_DECISION_BYTES + 1)
     if len(raw) > MAX_DECISION_BYTES:
@@ -330,10 +336,10 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
     matched, stale, unknown = [], [], []
     for entry in data["decisions"]:
         if not isinstance(entry, dict) or set(entry) != {
-            "class_label", "metadata_snapshot_id", "decision", "reviewer", "date", "reason"
+            "class_label", file_id_key, "decision", "reviewer", "date", "reason"
         }:
             raise MetadataError("invalid metadata decision fields")
-        limits = {"class_label": 4096, "metadata_snapshot_id": 64,
+        limits = {"class_label": 4096, file_id_key: 64,
                   "decision": 32, "reviewer": 120, "date": 10, "reason": 2000}
         if any(not isinstance(entry[key], str) or not entry[key].strip()
                or len(entry[key]) > limit for key, limit in limits.items()):
@@ -342,8 +348,8 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
         if label in seen:
             raise MetadataError("duplicate metadata decision label")
         seen.add(label)
-        if (not SHA256_PATTERN.fullmatch(entry["metadata_snapshot_id"])
-                or entry["decision"] not in METADATA_DECISIONS):
+        if (not SHA256_PATTERN.fullmatch(entry[file_id_key])
+                or entry["decision"] not in allowed):
             raise MetadataError("invalid snapshot ID or decision")
         try:
             if date.fromisoformat(entry["date"]).isoformat() != entry["date"]:
@@ -352,11 +358,11 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
             raise MetadataError("invalid metadata decision date") from exc
         if label not in expected:
             unknown.append(label)
-        elif entry["metadata_snapshot_id"] != expected[label]:
+        elif entry[file_id_key] != expected[label]:
             stale.append(label)
         else:
             matched.append({"ClassLabel": label,
-                            "MetadataSnapshotId": entry["metadata_snapshot_id"],
+                            id_key: entry[file_id_key],
                             "ClaimedDecision": entry["decision"],
                             "ClaimedReviewer": entry["reviewer"],
                             "ClaimedDate": entry["date"],
@@ -364,7 +370,7 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
     missing = sorted(set(expected) - seen)
     return {
         "SchemaVersion": 1,
-        "Scope": "CANDIDATE_AND_EXISTING_LABEL_METADATA_ONLY",
+        "Scope": packet["Scope"],
         "Status": "REVIEW_REQUIRED" if stale or unknown or missing else "SNAPSHOTS_MATCHED",
         "MatchedDecisions": sorted(matched, key=lambda item: item["ClassLabel"]),
         "StaleLabels": sorted(stale),
@@ -377,12 +383,39 @@ def audit_metadata_decisions(base: dict[str, dict[str, str]],
     }
 
 
+def _build_evidence_review_packet(metadata_packet: dict[str, object],
+                                  verified_bindings: list[dict[str, str]]) -> dict[str, object]:
+    """Bind current metadata and exact verified local bytes, not article truth."""
+    by_label = {item["ClassLabel"]: item for item in verified_bindings}
+    items = []
+    for item in metadata_packet["Candidates"]:
+        binding = by_label[item["ClassLabel"]]
+        payload = ["BL002_EVIDENCE_REVIEW_V1", item["MetadataSnapshotId"],
+                   binding["Source"], binding["ArticleSha256"]]
+        identity = hashlib.sha256(json.dumps(
+            payload, ensure_ascii=True, separators=(",", ":")
+        ).encode("ascii")).hexdigest()
+        items.append({**item, "Source": binding["Source"],
+                      "ArticleSha256": binding["ArticleSha256"],
+                      "EvidenceSnapshotId": identity})
+    return {
+        "SchemaVersion": 1,
+        "Scope": "CANDIDATE_METADATA_AND_BOUND_ARTICLE_BYTES_ONLY",
+        "Candidates": items,
+        "SourceAuthenticityVerified": False,
+        "EvidenceSemanticRelevanceVerified": False,
+        "HumanReviewRequired": True,
+        "Approved": False,
+    }
+
+
 def audit_local_article_evidence(
     candidates: dict[str, dict[str, str]], manifest_path: str | Path, *,
     review_text: bool = False, review_near_duplicates: bool = False,
     relevance_rules_path: str | Path | None = None,
     semantic_reviewer: SemanticReviewer | None = None,
     semantic_review_mode: str = "all",
+    include_candidate_bindings: bool = False,
 ) -> dict[str, object]:
     """Verify local file integrity and exact source bindings, without fetching.
 
@@ -554,6 +587,14 @@ def audit_local_article_evidence(
         "Approved": False,
         "AuthoritativeFilesModified": False,
     }
+    if include_candidate_bindings:
+        hashes_by_source = {source: digest for digest, source in by_hash.items()}
+        bindings = []
+        for label, row in sorted(candidates.items()):
+            source = parse_provenance(row.get("Notes", ""), label)[1]["來源"]
+            bindings.append({"ClassLabel": label, "Source": source,
+                             "ArticleSha256": hashes_by_source[source]})
+        result["VerifiedCandidateArticleBindings"] = bindings
     if review_text:
         groups = normalized_duplicate_groups(text_fingerprints)
         result.update({
@@ -624,6 +665,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="Include private metadata before/after snapshots; requires --json")
     parser.add_argument("--metadata-decisions", type=Path,
                         help="Read-only audit of external metadata decisions; requires --json")
+    parser.add_argument("--evidence-review-packet", action="store_true",
+                        help="Private metadata and local article-byte snapshot; offline JSON only")
+    parser.add_argument("--evidence-decisions", type=Path,
+                        help="Audit evidence-bound decision claims; offline JSON only")
     parser.add_argument("--base-tree", type=Path)
     parser.add_argument("--edges", type=Path)
     parser.add_argument("--evidence-manifest", type=Path)
@@ -645,6 +690,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--review-packet requires --json")
     if args.metadata_decisions is not None and not args.json:
         parser.error("--metadata-decisions requires --json")
+    evidence_snapshot = args.evidence_review_packet or args.evidence_decisions is not None
+    if evidence_snapshot and (not args.json or args.evidence_manifest is None
+                              or args.ollama_model is not None):
+        parser.error("evidence snapshots require --json and --evidence-manifest, without Ollama")
     reviewer = None
     if args.ollama_model is None:
         if args.allow_local_model_review or any(value is not None for value in (
@@ -678,8 +727,11 @@ def main(argv: list[str] | None = None) -> int:
         candidates = load_class_table(args.candidates)
         base = load_class_table(args.base)
         report = audit_proposals(base, candidates)
+        metadata_packet = None
+        if args.review_packet or evidence_snapshot:
+            metadata_packet = build_proposal_review_packet(base, candidates)
         if args.review_packet:
-            report["MetadataReviewPacket"] = build_proposal_review_packet(base, candidates)
+            report["MetadataReviewPacket"] = metadata_packet
         if args.metadata_decisions is not None:
             report["MetadataDecisionAudit"] = audit_metadata_decisions(
                 base, candidates, args.metadata_decisions)
@@ -695,7 +747,16 @@ def main(argv: list[str] | None = None) -> int:
                 relevance_rules_path=args.relevance_rules,
                 semantic_reviewer=reviewer,
                 semantic_review_mode=args.semantic_review_mode or "all",
+                include_candidate_bindings=evidence_snapshot,
             ))
+        if evidence_snapshot:
+            packet = _build_evidence_review_packet(
+                metadata_packet, report.pop("VerifiedCandidateArticleBindings"))
+            if args.evidence_review_packet:
+                report["EvidenceReviewPacket"] = packet
+            if args.evidence_decisions is not None:
+                report["EvidenceDecisionAudit"] = _audit_snapshot_decisions(
+                    packet, args.evidence_decisions, evidence_bound=True)
         if reviewer is None and args.base_tree is not None:
             report.update(audit_proposed_graph_nodes(
                 report["AI新增"], base_tree=args.base_tree, proposed_edges=args.edges
