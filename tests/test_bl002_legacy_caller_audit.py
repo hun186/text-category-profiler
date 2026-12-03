@@ -31,6 +31,39 @@ class LegacyCallerAuditTests(unittest.TestCase):
             "importlib.util.spec_from_file_location('name', 'BertScript/article_text_review.py')")
         self.assertTrue(any(x["kind"] == "loader_literal_candidate" for x in rows))
 
+    def test_optional_config_wrapper_literal_targets(self):
+        rows, error = scan("demo.py",
+            "load_optional_module('VisParameters_DRN')\n"
+            "config.load_optional_module(module_name='VisParameters_DRN_Sample')\n"
+            "load_optional_module('BertScript.article_text_review')\n"
+            "load_optional_module('unrelated_private_literal')\n"
+            "load_optional_module(module_name=variable)\n")
+        self.assertIsNone(error)
+        actual = {(x["line"], x["kind"], x["target"]) for x in rows
+                  if x["kind"].startswith("optional_config_")}
+        self.assertEqual(actual, {
+            (1, "optional_config_known_literal", "VisParameters_DRN"),
+            (2, "optional_config_known_literal", "VisParameters_DRN_Sample"),
+            (3, "optional_config_ai_literal", "article_text_review"),
+            (4, "optional_config_other_literal", ""),
+            (5, "optional_config_unresolved", ""),
+        })
+        self.assertNotIn("unrelated_private_literal", str(rows))
+
+    def test_optional_config_ambiguous_and_unpacked_calls(self):
+        rows, error = scan("demo.py",
+            "load_optional_module(*args)\n"
+            "load_optional_module(**kwargs)\n"
+            "load_optional_module('VisParameters_DRN', module_name=other)\n"
+            "load_optional_module(other='VisParameters_DRN')\n"
+            "load_optional_module()\n"
+            "# load_optional_module('VisParameters_DRN')\n")
+        self.assertIsNone(error)
+        calls = [x for x in rows if x["kind"].startswith("optional_config_")]
+        self.assertEqual([x["line"] for x in calls], [1, 2, 3, 4, 5])
+        self.assertTrue(all(x["kind"] == "optional_config_unresolved" and
+                            x["target"] == "" for x in calls))
+
     def test_scope_and_roles(self):
         self.assertFalse(in_scope("BertScript/TRV_deploy/example.py"))
         self.assertFalse(in_scope("vendor/example.py"))
