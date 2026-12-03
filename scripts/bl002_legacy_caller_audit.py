@@ -23,10 +23,12 @@ MAX_FILE_BYTES = 2_000_000
 MAX_FILES = 2000
 LOADERS = {"__import__", "import_module", "run_module", "run_path",
            "spec_from_file_location"}
+KNOWN_CONFIG_MODULES = {"VisParameters_DRN", "VisParameters_DRN_Sample"}
 LIMITATIONS = [
     "Static candidates only; runtime resolution, aliases, generated and external/manual callers are unverified.",
     "Known third-party/deployment/archive paths and non-source data are excluded.",
     "Computed loader candidates do not establish a dependency on an AI review module.",
+    "Optional-config wrapper candidates are name-based only; aliases, shadowing and actual module resolution are unverified.",
     "No-match evidence is not a removal authorization.",
 ]
 
@@ -52,6 +54,17 @@ def role(path):
     if path.endswith(".md"):
         return "documentation"
     return "application_or_operator"
+
+
+def optional_config_argument(call):
+    """Return only an unambiguous syntactic argument, without evaluation."""
+    if len(call.args) == 1 and not call.keywords:
+        return call.args[0]
+    if not call.args and len(call.keywords) == 1:
+        keyword = call.keywords[0]
+        if keyword.arg == "module_name":
+            return keyword.value
+    return None
 
 
 def scan(path, source):
@@ -88,6 +101,24 @@ def scan(path, source):
                     f = node.func
                     name = f.id if isinstance(f, ast.Name) else (
                         f.attr if isinstance(f, ast.Attribute) else "")
+                    if name == "load_optional_module":
+                        # Record only a known module name or a target token,
+                        # never arbitrary caller-controlled literal contents.
+                        # Ambiguous positional/keyword or unpacked calls
+                        # stay unresolved; name matching is not binding proof.
+                        arg = optional_config_argument(node)
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                            if arg.value in KNOWN_CONFIG_MODULES:
+                                add(node.lineno, "optional_config_known_literal", arg.value)
+                            else:
+                                targets = {m.group(1) for m in TOKEN.finditer(arg.value)}
+                                if targets:
+                                    for target in targets:
+                                        add(node.lineno, "optional_config_ai_literal", target)
+                                else:
+                                    add(node.lineno, "optional_config_other_literal", "")
+                        else:
+                            add(node.lineno, "optional_config_unresolved", "")
                     if name in LOADERS:
                         index = 1 if name == "spec_from_file_location" else 0
                         arg = node.args[index] if len(node.args) > index else None
