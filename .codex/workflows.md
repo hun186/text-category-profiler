@@ -14,6 +14,8 @@
 
 ## Canonical Commands
 
+**BL-002 ownership (2026-12-03):** For new AI candidate/evidence review work, use the Auto-Collector checkout (`hun186/text-category-profiler-auto-collector`), working directory `TextClassificationDatasetOptimization`, and its verified `python -m taxonomy_review.class_table_ai_proposals --candidates PATH --json` entry. Its default base is the paired prompt baseline, not this repository's active `ClassesTree/data/` CSV; do not substitute one baseline for the other silently. The legacy `BertScript.class_table_ai_proposals` commands below remain available for compatibility and existing CI until separately approved retirement. Main metadata validation, migration and local-only runtime remain here. To collect bounded static caller candidates from a committed checkout, run `python -m scripts.bl002_legacy_caller_audit` (JSON to stdout) and `python -m unittest -v tests.test_bl002_legacy_caller_audit`; no external caller or removal authorization is inferred.
+
 | 用途 | 命令 | 工作目錄 | 狀態／最後查證 |
 | --- | --- | --- | --- |
 | 安裝／同步依賴 | `python -m pip install -r requirements.txt` | repository root | Command documented；未在容器執行，因會下載/安裝大量 ML dependencies |
