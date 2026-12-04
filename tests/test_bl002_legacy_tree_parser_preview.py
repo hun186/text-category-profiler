@@ -91,6 +91,9 @@ class LegacyParserPreviewTests(unittest.TestCase):
             fields = ("TreeSha256", "StrictCsvRows", "LegacyEdges",
                       "ExactEndpointSequenceMatches", "NormalizedEndpointSequenceMatches",
                       "StrictNormalizedOnlyOccurrences", "LegacyOnlyOccurrences",
+                      "CommentSuppressedRows", "ActiveStrictCsvRows",
+                      "ActiveNormalizedEndpointSequenceMatches",
+                      "ActiveStrictNormalizedOnlyOccurrences", "ActiveLegacyOnlyOccurrences",
                       "NormalizationCollisionGroups", "StrictNonHierarchyRows",
                       "LegacyBlankEndpointEdges", "Status")
             print("TRACKED_TREE_PARSER_PREVIEW", name,
@@ -113,6 +116,35 @@ class LegacyParserPreviewTests(unittest.TestCase):
         report = inspect(tree(("Root", "Child#Tag", "", "contains", "")))
         self.assertEqual(report["LegacyEdges"], 0)
         self.assertFalse(report["NormalizedEndpointMultisetMatches"])
+        self.assertEqual(report["CommentSuppressedRows"], 1)
+        self.assertEqual(report["ActiveStrictNormalizedOnlyOccurrences"], 0)
+
+    def test_commented_rows_are_not_active_missing_edges(self):
+        raw = tree(BASE_EDGE, ("#Root", "Disabled", "", "contains", ""),
+                   ("  #Root", "Disabled2", "", "related", ""))
+        report = inspect(raw)
+        self.assertEqual(report["StrictCsvRows"], 3)
+        self.assertEqual(report["CommentSuppressedRows"], 2)
+        self.assertEqual(report["ActiveStrictCsvRows"], 1)
+        self.assertTrue(report["ActiveExactEndpointSequenceMatches"])
+        self.assertEqual(report["ActiveStrictNonHierarchyRows"], 0)
+        self.assertEqual(report["Status"], "ENDPOINTS_MATCH_ONLY")
+
+    def test_inline_comment_after_endpoints_does_not_disable_edge(self):
+        raw = tree(("Root", "Child", "date#comment", "contains", ""),
+                   ("Root", "Other", "", "contains", "#remark"))
+        report = inspect(raw)
+        self.assertEqual(report["CommentSuppressedRows"], 0)
+        self.assertEqual(report["ActiveStrictCsvRows"], 2)
+        self.assertTrue(report["ActiveExactEndpointSequenceMatches"])
+
+    def test_quoted_or_multiline_hash_does_not_excuse_other_parser_difference(self):
+        for row in (("Root", "Child,#Tag", "", "contains", ""),
+                    ("#Root", "Child", "", "contains", "line1\nFake,Edge,Date")):
+            with self.subTest(row=row):
+                report = inspect(tree(row))
+                self.assertEqual(report["CommentSuppressedRows"], 0)
+                self.assertEqual(report["Status"], "PARSER_OR_IDENTITY_REVIEW_REQUIRED")
 
     def test_multiline_remarks_can_create_legacy_edge(self):
         report = inspect(tree(("Root", "Child", "", "contains", "line1\nFake,Edge,Date")))
