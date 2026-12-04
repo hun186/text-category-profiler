@@ -1,0 +1,35 @@
+name: BL-002 Pair Difference Preview
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bl002_pair_difference_preview.py"
+      - "tests/test_bl002_pair_difference_preview.py"
+      - "scripts/bl002_snapshot_wire_preview.py"
+      - ".github/workflows/bl002-pair-difference-preview.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/bl002_pair_difference_preview.py"
+      - "tests/test_bl002_pair_difference_preview.py"
+      - "scripts/bl002_snapshot_wire_preview.py"
+      - ".github/workflows/bl002-pair-difference-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  difference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m unittest -v tests.test_bl002_pair_difference_preview
