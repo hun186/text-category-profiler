@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+import warnings
 
 from scripts import bl002_legacy_tree_parser_preview as preview
 from scripts import bl002_snapshot_wire_preview as wire
@@ -39,6 +40,21 @@ def inspect(raw, **kwargs):
 
 
 class LegacyParserPreviewTests(unittest.TestCase):
+    def test_legacy_normalizer_warning_free_preserves_existing_semantics(self):
+        load = load_definitions()
+        normalizer = load.__globals__["LabelNormalizer"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            self.assertEqual(
+                normalizer.proc(["climate and resource security", "", "AK4", "a_b"],
+                                UniqueSorted=False),
+                ["Climate And Resource Security", "", "AK4", "A_b"])
+            self.assertEqual(normalizer.proc(["x", "x", ""], UniqueSorted=True),
+                             ["", "X"])
+            self.assertEqual(normalizer.proc(["a-b", "a_b"], UniqueSorted=False,
+                                             OnlyLettersDigits=True),
+                             ["Ab", "Ab"])
+
     def test_actual_legacy_projection_equivalence(self):
         load = load_definitions()
         fixtures = [
