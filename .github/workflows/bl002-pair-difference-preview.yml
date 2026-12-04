@@ -9,6 +9,8 @@ on:
       - "tests/test_bl002_three_way_difference_preview.py"
       - "scripts/bl002_reconciliation_review_preview.py"
       - "tests/test_bl002_reconciliation_review_preview.py"
+      - "scripts/bl002_review_decision_preview.py"
+      - "tests/test_bl002_review_decision_preview.py"
       - "scripts/bl002_snapshot_wire_preview.py"
       - ".github/workflows/bl002-pair-difference-preview.yml"
   push:
@@ -20,6 +22,8 @@ on:
       - "tests/test_bl002_three_way_difference_preview.py"
       - "scripts/bl002_reconciliation_review_preview.py"
       - "tests/test_bl002_reconciliation_review_preview.py"
+      - "scripts/bl002_review_decision_preview.py"
+      - "tests/test_bl002_review_decision_preview.py"
       - "scripts/bl002_snapshot_wire_preview.py"
       - ".github/workflows/bl002-pair-difference-preview.yml"
   workflow_dispatch:
@@ -40,4 +44,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m unittest -v tests.test_bl002_pair_difference_preview tests.test_bl002_three_way_difference_preview tests.test_bl002_reconciliation_review_preview
+      - run: python -m unittest -v tests.test_bl002_pair_difference_preview tests.test_bl002_three_way_difference_preview tests.test_bl002_reconciliation_review_preview tests.test_bl002_review_decision_preview
