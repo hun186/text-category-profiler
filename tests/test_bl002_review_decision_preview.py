@@ -67,14 +67,19 @@ class DecisionTests(unittest.TestCase):
                 decision.validate_decision_claims(claims=c, **self.args)
 
     def test_unavailable_side_not_selectable(self):
-        for args, unavailable in ((self.args, "KEEP_LOCAL"),
-                                  (inputs(external=pair(c=meta(("Other", "他", "", "")))), "TAKE_EXTERNAL")):
+        for args, unavailable in ((inputs(external=pair(c=meta(("Other", "他", "", "")))), "TAKE_EXTERNAL"),):
             packet = decision.build_decision_packet(**args)
             item = next(i for i in packet["Items"] if unavailable not in i["AllowedActions"])
             c = {"PacketId": packet["PacketId"], "Decisions": [
                 {"ItemId": item["ItemId"], "Action": unavailable}]}
             with self.assertRaises(wire.SnapshotWireError):
                 decision.validate_decision_claims(claims=c, **args)
+
+    def test_reject_addition_preserves_local_absence(self):
+        result = decision.validate_decision_claims(
+            claims=claims(self.packet, "KEEP_LOCAL"), **self.args)
+        self.assertEqual(result["Status"], "CLAIMS_COMPLETE_UNVERIFIED")
+        self.assertTrue(all(not i["LocalPresent"] for i in self.packet["Items"]))
 
     def test_exact_long_keys_not_truncated_for_identity(self):
         common = "X" * 200
@@ -84,6 +89,10 @@ class DecisionTests(unittest.TestCase):
         a, b = packet["Items"]
         self.assertEqual(a["DisplayKey"], b["DisplayKey"])
         self.assertNotEqual(a["ItemId"], b["ItemId"])
+        self.assertTrue(a["DisplayKeyTruncated"])
+        self.assertEqual(a["AllowedActions"], ["DEFER"])
+        with self.assertRaises(wire.SnapshotWireError):
+            decision.validate_decision_claims(claims=claims(packet, "TAKE_EXTERNAL"), **args)
 
     def test_item_budget_fail_closed(self):
         with patch.object(decision, "MAX_ITEMS", 1):
