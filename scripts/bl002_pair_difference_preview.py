@@ -12,6 +12,8 @@ import io
 from scripts import bl002_snapshot_wire_preview as wire
 
 SAMPLE_LIMIT = 20
+SAMPLE_TEXT_LIMIT = 160
+SAMPLE_GROUP_LIMIT = 20
 
 
 def _rows(raw, header, *, metadata):
@@ -24,9 +26,18 @@ def _rows(raw, header, *, metadata):
     return [tuple(row) for row in reader]
 
 
+def _sample_value(value):
+    if isinstance(value, tuple):
+        return tuple(_sample_value(part) for part in value[:SAMPLE_GROUP_LIMIT]) + (
+            ("…",) if len(value) > SAMPLE_GROUP_LIMIT else ())
+    return value if len(value) <= SAMPLE_TEXT_LIMIT else value[:SAMPLE_TEXT_LIMIT] + "…"
+
+
 def _summary(values):
-    return {"Count": len(values), "Sample": sorted(values)[:SAMPLE_LIMIT],
-            "Truncated": len(values) > SAMPLE_LIMIT}
+    selected = sorted(values)[:SAMPLE_LIMIT]
+    sample = [_sample_value(value) for value in selected]
+    return {"Count": len(values), "Sample": sample,
+            "Truncated": len(values) > SAMPLE_LIMIT or sample != selected}
 
 
 def _edge_counts(rows):
@@ -102,6 +113,8 @@ def compare_pair_bytes(*, local_tree, local_class, external_tree, external_class
     field_names = wire.CLASS_HEADERS[1:]
     field_counts = {field: sum(lm[label][i] != em[label][i] for label in changed)
                     for i, field in enumerate(field_names)}
+    changed_edges = {key for row in (lrows - erows).keys() | (erows - lrows).keys()
+                     if (key := (row[0], row[1], row[3])) in le and key in ee}
     all_local = local_nodes | local_labels
     all_external = external_nodes | external_labels
     cross_groups = {group for group in _case_groups(all_local | all_external)
@@ -124,6 +137,7 @@ def compare_pair_bytes(*, local_tree, local_class, external_tree, external_class
             "ExternalOnlyRowOccurrences": sum((erows - lrows).values()),
             "LocalOnlyEdgeKeys": _summary(set(le) - set(ee)),
             "ExternalOnlyEdgeKeys": _summary(set(ee) - set(le)),
+            "SharedEdgeKeysWithDifferentRows": _summary(changed_edges),
             "SharedEdgeKeysWithDifferentMultiplicity": _summary(
                 {key for key in le.keys() & ee.keys() if le[key] != ee[key]}),
         },
@@ -133,11 +147,13 @@ def compare_pair_bytes(*, local_tree, local_class, external_tree, external_class
             "ChangedLabelCount": len(changed),
             "ChangedFieldCounts": field_counts,
             "ChangedLabelsSample": [
-                {"ClassLabel": label, "Fields": [
+                {"ClassLabel": _sample_value(label), "Fields": [
                     field for i, field in enumerate(field_names)
                     if lm[label][i] != em[label][i]]}
                 for label in changed[:SAMPLE_LIMIT]],
-            "ChangedLabelsTruncated": len(changed) > SAMPLE_LIMIT,
+            "ChangedLabelsTruncated": (len(changed) > SAMPLE_LIMIT or
+                                       any(len(label) > SAMPLE_TEXT_LIMIT
+                                           for label in changed[:SAMPLE_LIMIT])),
         },
         "LocalDiagnostics": _diagnostics(lt, lm),
         "ExternalDiagnostics": _diagnostics(et, em),
