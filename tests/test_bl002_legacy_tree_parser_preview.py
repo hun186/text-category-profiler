@@ -60,6 +60,26 @@ class LegacyParserPreviewTests(unittest.TestCase):
                         actual = [tuple(x) for x in load(str(path), OnlyLettersDigitsLabels=mode)]
                         self.assertEqual(preview._legacy_edges(raw, mode), actual)
 
+    def test_tracked_primary_and_ak4_parser_characterization(self):
+        # Checked-in fixtures only. Neither production WorkPool nor external
+        # snapshot paths are accepted. Report counts, never actual labels.
+        load = load_definitions()
+        for name in ("TopicTree.csv", "TopicTree_AK4.csv"):
+            path = Path("ClassesTree/data") / name
+            raw = path.read_bytes()
+            report = inspect(raw)
+            actual = [tuple(x) for x in load(str(path))]
+            self.assertEqual(preview._legacy_edges(raw, False), actual)
+            self.assertEqual(report["LegacyEdges"], len(actual))
+            self.assertFalse(report["RuntimeActivated"])
+            fields = ("TreeSha256", "StrictCsvRows", "LegacyEdges",
+                      "ExactEndpointSequenceMatches", "NormalizedEndpointSequenceMatches",
+                      "StrictNormalizedOnlyOccurrences", "LegacyOnlyOccurrences",
+                      "NormalizationCollisionGroups", "StrictNonHierarchyRows",
+                      "LegacyBlankEndpointEdges", "Status")
+            print("TRACKED_TREE_PARSER_PREVIEW", name,
+                  {key: report[key] for key in fields})
+
     def test_simple_edges_match_but_not_runtime_approval(self):
         report = inspect(tree(BASE_EDGE))
         self.assertEqual(report["Status"], "ENDPOINTS_MATCH_ONLY")
