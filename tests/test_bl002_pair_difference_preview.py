@@ -61,8 +61,14 @@ class PairDifferenceTests(unittest.TestCase):
         self.assertEqual(result["Tree"]["LocalOnlyRowOccurrences"], 2)
         self.assertEqual(result["Tree"]["ExternalOnlyRowOccurrences"], 1)
         self.assertEqual(result["Tree"]["SharedEdgeKeysWithDifferentMultiplicity"]["Count"], 1)
+        self.assertEqual(result["Tree"]["SharedEdgeKeysWithDifferentRows"]["Count"], 1)
         self.assertEqual(result["LocalDiagnostics"]["ExactDuplicateTreeRows"], 1)
         self.assertNotIn("private remark", str(result))
+
+    def test_same_edge_multiplicity_but_changed_attributes(self):
+        result = compare(et=tree(("Root", "Child", "20261204", "contains", "changed")))
+        self.assertEqual(result["Tree"]["SharedEdgeKeysWithDifferentRows"]["Count"], 1)
+        self.assertEqual(result["Tree"]["SharedEdgeKeysWithDifferentMultiplicity"]["Count"], 0)
 
     def test_metadata_fields_without_value_disclosure(self):
         result = compare(ec=meta(("Child", "新", "private explanation", "private note")))
@@ -91,6 +97,14 @@ class PairDifferenceTests(unittest.TestCase):
         self.assertFalse(result["ExactBytesEqual"])
         self.assertEqual(result["Tree"]["ExternalOnlyRowOccurrences"], 0)
         self.assertEqual(result["ClassTable"]["ChangedLabelCount"], 0)
+
+    def test_long_label_sample_is_bounded_and_marked(self):
+        label = "A" * 200
+        result = compare(ec=meta((label, "長", "", "")))
+        sample = result["ClassTable"]["ExternalOnlyLabels"]
+        self.assertEqual(sample["Count"], 1)
+        self.assertTrue(sample["Truncated"])
+        self.assertEqual(len(sample["Sample"][0]), diff.SAMPLE_TEXT_LIMIT + 1)
 
     def test_invalid_payload_and_sample_bound(self):
         with self.assertRaises(wire.SnapshotWireError):
