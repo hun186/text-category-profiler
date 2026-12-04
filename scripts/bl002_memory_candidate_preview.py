@@ -10,6 +10,7 @@ import csv
 import io
 
 from scripts import bl002_pair_difference_preview as diff
+from scripts import bl002_comment_state_preview as comments
 from scripts import bl002_review_decision_preview as decision
 from scripts import bl002_snapshot_wire_preview as wire
 
@@ -133,13 +134,19 @@ def build_candidate_preview(*, claims, **inputs):
     em = diff._rows(inputs["external_class"], wire.CLASS_HEADERS, metadata=True)
     ct = _select(lt, et, selected["TREE_ENDPOINT"], metadata=False)
     cm = _select(lm, em, selected["CLASS_LABEL"], metadata=True)
-    issues = _issues(lt, lm, ct, cm)
-    common["StructuralDiagnostics"] = issues
     common["DecisionClaimsId"] = wire.digest(wire.canonical({
         "PacketId": packet["PacketId"], "Actions": sorted(actions.items())}))
+    t = _encode(ct, lt, inputs["local_tree"], wire.TREE_HEADERS, metadata=False)
+    local_projection = comments.project_tree(inputs["local_tree"])
+    candidate_projection = comments.project_tree(t)
+    guard = comments.candidate_guard(local_projection, candidate_projection)
+    common["CommentDiagnostics"] = guard
+    if guard["Blocked"]:
+        return {**common, "Status": "COMMENT_REVIEW_BLOCKED", "Candidate": None}
+    issues = _issues(local_projection["active"], lm, candidate_projection["active"], cm)
+    common["StructuralDiagnostics"] = issues
     if _blocked(issues):
         return {**common, "Status": "STRUCTURAL_REVIEW_BLOCKED", "Candidate": None}
-    t = _encode(ct, lt, inputs["local_tree"], wire.TREE_HEADERS, metadata=False)
     c = _encode(cm, lm, inputs["local_class"], wire.CLASS_HEADERS, metadata=True)
     version = wire.digest(("ATEI_PAIR_BACKUP_V1\n" + wire.digest(t)
                            + "\n" + wire.digest(c)).encode("ascii"))
