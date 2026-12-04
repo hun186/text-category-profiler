@@ -1,8 +1,9 @@
 """Version-bound review decision packet, isolated and non-authorizing.
 
 No merged pair, filesystem access, identity authentication or runtime use.
-Decision claims are not approvals. Missing-side selections are deliberately
-unsupported until a separately approved deletion/rename policy exists.
+Decision claims are not approvals. KEEP_LOCAL preserves the current local
+state even when absent. Taking an absent external key is unsupported until
+a separately approved deletion policy exists.
 """
 from scripts import bl002_pair_difference_preview as diff
 from scripts import bl002_reconciliation_review_preview as review
@@ -35,15 +36,17 @@ def _packet(*, base_tree, base_class, expected_base_id,
                 item_id = wire.digest(wire.canonical({
                     "SchemaVersion": 1, "PairVersionIds": pins,
                     "Kind": kind, "Queue": queue, "Key": key}))
-                # Do not expose an action that selects a missing row/group.
-                # Even if already missing locally, only DEFER is supported
-                # for that absent-side selection.
-                allowed = [action for action, present in
-                           (("KEEP_LOCAL", key in local),
-                            ("TAKE_EXTERNAL", key in external)) if present]
+                # Rejecting a proposed addition must preserve local absence.
+                # Never select external absence (potential deletion).
+                # Truncated display keys are not sufficient for human choice.
+                display = diff._sample_value(key)
+                truncated = display != key
+                allowed = ["KEEP_LOCAL"] if not truncated else []
+                if not truncated and key in external:
+                    allowed.append("TAKE_EXTERNAL")
                 allowed.append("DEFER")
                 items.append({"ItemId": item_id, "Kind": kind, "Queue": queue,
-                              "DisplayKey": diff._sample_value(key),
+                              "DisplayKey": display, "DisplayKeyTruncated": truncated,
                               "AllowedActions": allowed,
                               "LocalPresent": key in local,
                               "ExternalPresent": key in external})
