@@ -71,3 +71,19 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m unittest -v tests.test_bl002_pair_difference_preview tests.test_bl002_three_way_difference_preview tests.test_bl002_reconciliation_review_preview tests.test_bl002_review_decision_preview tests.test_bl002_memory_candidate_preview tests.test_bl002_model_index_preview tests.test_bl002_run_pin_preview tests.test_bl002_legacy_tree_parser_preview
+
+  legacy-python-314:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -W error::DeprecationWarning -m unittest -v tests.test_bl002_legacy_tree_parser_preview
