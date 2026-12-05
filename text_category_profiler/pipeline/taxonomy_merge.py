@@ -90,7 +90,12 @@ def merge_taxonomy(*, local_tree, local_class, external_payloads,
     lp, ep = comments.project_tree(local_tree), comments.project_tree(external.tree_bytes)
     if any(p["ambiguous"] or not p["sequence_matches"] for p in (lp, ep)):
         raise wire.SnapshotWireError("ambiguous legacy taxonomy rows")
-    local_keys = {_edge_key(key) for key in lp["active_keys"]}
+    local_groups = defaultdict(set)
+    for row, raw in lt:
+        edge = legacy._line_edge(raw.decode("utf-8"), False)
+        if edge is not None:
+            local_groups[_edge_key(edge)].add(row)
+    local_keys = set(local_groups)
     reserved = {_edge_key(key) for key in lp["disabled_targets"]}
     # Preserve all original local graph and metadata names. Never replace
     # existing metadata or infer an alias/rename from similar spellings.
@@ -123,7 +128,7 @@ def merge_taxonomy(*, local_tree, local_class, external_payloads,
         key = _edge_key(edge)
         if key in local_keys or key in reserved:
             # Count only different raw row values or explicitly reserved keys.
-            edge_conflicts += 1
+            edge_conflicts += int(key in reserved or row not in local_groups[key])
             continue
         if key in new_edges:
             if new_edges[key] != row:
