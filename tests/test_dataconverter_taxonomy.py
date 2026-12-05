@@ -126,9 +126,18 @@ class TaxonomyValidationTests(unittest.TestCase):
             self.assertEqual((record_dir / "ClassTable.csv").read_bytes(), raw_meta)
             load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
             (record_dir / "ClassTable.csv").write_bytes(b"stale")
+            loader.reset_mock()
             with self.assertRaisesRegex(ValueError, "PREPARED_CLASSTABLE_RECORD_MISMATCH"):
                 load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
             self.assertEqual((record_dir / "ClassTable.csv").read_bytes(), b"stale")
+            loader.assert_not_called()
+            (record_dir / "ClassTable.csv").write_bytes(raw_meta)
+            stale_tree = record_dir / Path(paths[0]).name
+            stale_tree.write_bytes(b"stale tree")
+            with self.assertRaisesRegex(ValueError, "PREPARED_TREE_RECORD_MISMATCH"):
+                load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
+            loader.assert_not_called()
+            self.assertEqual(stale_tree.read_bytes(), b"stale tree")
 
     def test_prepared_pair_consumes_actual_metadata_file_without_default_fallback(self):
         with TemporaryDirectory() as directory:

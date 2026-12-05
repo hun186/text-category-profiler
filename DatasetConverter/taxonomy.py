@@ -58,6 +58,35 @@ def taxonomy_config_from_namespace(args: Any) -> TaxonomyConfig:
     )
 
 
+def _preflight_prepared_records(config):
+    """Check existing record paths before legacy SetTreeFiles copies anything.
+
+    Cooperative workspace only: this prevents ordinary stale-record and link
+    conflicts, not concurrent hostile replacement of directory ancestors.
+    """
+    record = Path(config.record_directory)
+    try:
+        if _is_link_or_reparse(record) or not record.is_dir():
+            raise ValueError("PREPARED_RECORD_NOT_DIRECTORY")
+    except FileNotFoundError:
+        pass  # Legacy adapter creates the record directory if absent.
+    sources = [Path(path) for path in config.source_files]
+    sources.append(Path(config.metadata_source))
+    for source in sources:
+        if (_is_link_or_reparse(source) or not source.is_file()
+                or source.stat().st_nlink != 1):
+            raise ValueError("PREPARED_SOURCE_NOT_REGULAR_FILE")
+        target = record / source.name
+        try:
+            unsafe = (_is_link_or_reparse(target) or not target.is_file()
+                      or target.stat().st_nlink != 1)
+        except FileNotFoundError:
+            continue
+        if unsafe or target.read_bytes() != source.read_bytes():
+            kind = "CLASSTABLE" if source.name == "ClassTable.csv" else "TREE"
+            raise ValueError("PREPARED_" + kind + "_RECORD_MISMATCH")
+
+
 def _record_prepared_metadata(config):
     """Complete existing OnlyForRecord backup without replacing a record.
 
@@ -99,6 +128,8 @@ def load_taxonomy(
 ) -> LoadedTaxonomy:
     """Run an injected filesystem adapter and validate its taxonomy result."""
 
+    if config.metadata_source is not None:
+        _preflight_prepared_records(config)
     tree, info_score_table = loader(
         TreeBaseFNList=list(config.source_files),
         OutputPath=config.record_directory,
