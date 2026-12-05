@@ -132,9 +132,9 @@ def create_workbench_app(**inputs):
             model = detail.inspect_review_item(packet_id=packet["PacketId"],
                                                item_id=item_id, **inputs)
             return item_gui.build_detail_component(model), [
-                {"label": item_gui.ACTION_LABELS[action], "value": action}
+                {"label": item_gui.ACTION_LABELS[action], "value": item_id + ":" + action}
                 for action in model["AllowedActions"]] + [
-                {"label": "撤回已記錄決策", "value": REMOVE}], None
+                {"label": "撤回已記錄決策", "value": item_id + ":" + REMOVE}], None
         except wire.SnapshotWireError:
             return "項目驗證失敗。", [], None
 
@@ -154,8 +154,11 @@ def create_workbench_app(**inputs):
         try:
             if (trigger == cid("edit") and set(ctx.triggered_prop_ids) == {cid("edit") + ".n_clicks"}
                     and type(edit_count) is int and edit_count > 0):
-                if type(action) is not str or action not in (*decision.ACTIONS, REMOVE):
-                    raise wire.SnapshotWireError("explicit choice required")
+                if (not wire.valid_id(item_id) or type(action) is not str
+                        or not action.startswith(item_id + ":")
+                        or action[len(item_id)+1:] not in (*decision.ACTIONS, REMOVE)):
+                    raise wire.SnapshotWireError("explicit item-bound choice required")
+                action = action[len(item_id)+1:]
                 updated = multi.edit_claim(claims=progress["Claims"],
                     expected_claims_id=progress["ClaimsId"], item_id=item_id,
                     action=None if action == REMOVE else action, **inputs)
