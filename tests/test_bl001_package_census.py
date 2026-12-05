@@ -30,9 +30,9 @@ class BL001PackageCensusTests(unittest.TestCase):
         self.assertEqual(report["catalogue_paths_missing"], [])
         self.assertEqual(report["invalid_catalog_entries"], [])
         self.assertEqual(report["identity_failures"], [])
-        self.assertEqual(report["summary"]["total_tracked_package_files"], 77)
+        self.assertEqual(report["summary"]["total_tracked_package_files"], 78)
         self.assertEqual(report["summary"]["legacy_preserved"], 13)
-        self.assertEqual(report["summary"]["canonical_domain_owned"], 64)
+        self.assertEqual(report["summary"]["canonical_domain_owned"], 65)
         self.assertEqual(
             report["summary"]["total_tracked_package_files"],
             report["summary"]["legacy_preserved"]
@@ -112,6 +112,14 @@ class BL001PackageCensusTests(unittest.TestCase):
         self.assertEqual(provider["classification"], "domain_module")
         self.assertEqual(provider["domain"], "data")
         self.assertEqual(provider["ownership"], "canonical")
+
+    def test_taxonomy_merge_is_canonical_pipeline_owned(self):
+        report = audit_package(ROOT)
+        owner = next(x for x in report["files"]
+                     if x["path"] == "text_category_profiler/pipeline/taxonomy_merge.py")
+        self.assertEqual(owner["domain"], "pipeline")
+        self.assertEqual(owner["ownership"], "canonical")
+        self.assertEqual(owner["classification"], "domain_module")
 
     def test_known_legacy_entrypoints_are_retained_not_mistaken_for_domain_code(self):
         report = audit_package(ROOT)
