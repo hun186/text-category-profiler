@@ -127,6 +127,77 @@ class CandidateModelTests(unittest.TestCase):
                 expected_model_label_sha256="0"*64, dataset_labels=b"Child\n",
                 expected_dataset_label_sha256="0"*64, **args)
 
+    def scoped(self, args=None, state=None, outputs=b"Child\nRoot\n", **changes):
+        labels = b"Child\nRoot\n"
+        cfg = config(("Child", "Root"))
+        values = dict(model_labels=labels, expected_model_label_sha256=wire.digest(labels),
+                      dataset_labels=labels, expected_dataset_label_sha256=wire.digest(labels),
+                      checkpoint_config=cfg, expected_config_sha256=wire.digest(cfg),
+                      expected_outputs=outputs, expected_outputs_sha256=wire.digest(outputs))
+        values.update(changes)
+        return self.inspect(args, state, **values)
+
+    def test_explicit_scope_separates_parent_leaf_and_output_roles(self):
+        p = pair(t=tree(BASE_EDGE, ("Root", "Group", "", "contains", ""),
+                        ("Group", "Leaf", "", "contains", "")),
+                 c=meta(("Root", "根", "", ""), BASE_META,
+                        ("Group", "群組", "", ""), ("Leaf", "葉節點", "", "")))
+        args = inputs(base=p, local=p, external=p)
+        state = self.complete(args)
+        result = self.scoped(args, state)
+        scope = result["ExplicitOutputScope"]
+        self.assertEqual(result["Status"], "PRIMARY_METADATA_MATCH_WEIGHT_HEAD_UNVERIFIED")
+        self.assertEqual(scope["NonOutputParentNodes"]["Sample"], ["Group"])
+        self.assertEqual(scope["NonOutputLeafNodes"]["Sample"], ["Leaf"])
+        self.assertEqual(scope["OutputParentNodes"]["Sample"], ["Root"])
+        self.assertFalse(scope["TrainingRowsVerified"])
+        self.assertFalse(result["InferenceAuthorized"])
+        self.assertFalse(result["TrainingAuthorized"])
+        self.assertEqual(result["EffectivePrimaryCoverage"]["ActiveEndpointLabelsMissingFromModel"]["Count"], 2)
+        self.assertEqual(self.inspect(args, state)["Status"], "PRIMARY_COVERAGE_REVIEW_REQUIRED")
+
+    def test_expected_output_missing_from_model_blocks(self):
+        result = self.scoped(outputs=b"Child\nNew\nRoot\n")
+        self.assertEqual(result["Status"], "MODEL_INDEX_MISMATCH")
+        self.assertEqual(result["ExplicitOutputScope"]["ExpectedOutputsMissingModel"]["Sample"], ["New"])
+
+    def test_expected_output_missing_from_graph_or_metadata_blocks(self):
+        p = pair(t=tree(BASE_EDGE), c=meta(BASE_META))
+        args = inputs(base=p, local=p, external=p)
+        result = self.scoped(args, self.complete(args))
+        self.assertEqual(result["Status"], "PRIMARY_COVERAGE_REVIEW_REQUIRED")
+        self.assertEqual(result["ExplicitOutputScope"]["ExpectedOutputsMissingPrimaryMetadata"]["Sample"], ["Root"])
+        p = pair(t=tree(("Other", "Child", "", "contains", "")),
+                 c=meta(BASE_META, ("Root", "根", "", "")))
+        args = inputs(base=p, local=p, external=p)
+        result = self.scoped(args, self.complete(args))
+        self.assertEqual(result["ExplicitOutputScope"]["ExpectedOutputsMissingActivePrimaryTree"]["Sample"], ["Root"])
+        self.assertEqual(result["Status"], "PRIMARY_COVERAGE_REVIEW_REQUIRED")
+
+    def test_disabled_output_not_counted_as_active(self):
+        p = pair(t=tree(("Root", "Other", "", "contains", ""),
+                        ("#Root", "Child", "", "contains", "")),
+                 c=meta(("Root", "根", "", ""), BASE_META, ("Other", "其他", "", "")))
+        args = inputs(base=p, local=p, external=p)
+        result = self.scoped(args, self.complete(args))
+        self.assertEqual(result["ExplicitOutputScope"]["ExpectedOutputsMissingActivePrimaryTree"]["Sample"], ["Child"])
+        self.assertEqual(result["Status"], "PRIMARY_COVERAGE_REVIEW_REQUIRED")
+
+    def test_scope_requires_pin_sorted_unique_and_two_labels(self):
+        for raw in (b"Root\nChild\n", b"Child\nChild\n", b"Child\n", b""):
+            with self.subTest(raw=raw), self.assertRaises(wire.SnapshotWireError):
+                self.scoped(outputs=raw)
+        with self.assertRaises(wire.SnapshotWireError):
+            self.scoped(expected_outputs_sha256="0"*64)
+        with self.assertRaises(wire.SnapshotWireError):
+            self.inspect(expected_outputs=b"Child\nRoot\n")
+
+    def test_scope_digest_changes_with_raw_expected_output_bytes(self):
+        a = self.scoped()
+        b = self.scoped(outputs=b"Child\r\nRoot\r\n")
+        self.assertNotEqual(a["DiagnosticId"], b["DiagnosticId"])
+        self.assertFalse(a["ExplicitOutputScope"]["OutputScopeAuthenticated"])
+
 
 if __name__ == "__main__":
     unittest.main()
