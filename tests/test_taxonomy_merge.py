@@ -1,0 +1,115 @@
+"""Automatic dual-table merge; synthetic committed wire snapshots only."""
+import unittest
+from dataclasses import FrozenInstanceError
+from unittest.mock import patch
+
+from scripts import bl002_snapshot_wire_preview as wire
+from scripts import bl002_comment_state_preview as comments
+from tests.test_bl002_snapshot_wire_preview import fixture
+from tests.test_bl002_pair_difference_preview import tree, meta, BASE_EDGE, BASE_META
+from text_category_profiler.pipeline.taxonomy_merge import merge_taxonomy
+
+
+def merge(local_tree, local_class, external_tree, external_class, **changes):
+    payloads, sid, vid = fixture(tree=external_tree, meta=external_class)
+    args = dict(local_tree=local_tree, local_class=local_class,
+                external_payloads=payloads, expected_snapshot_id=sid,
+                expected_version_id=vid)
+    args.update(changes)
+    return merge_taxonomy(**args)
+
+
+class SmartMergeTests(unittest.TestCase):
+    def setUp(self):
+        self.t = tree(BASE_EDGE)
+        self.c = meta(BASE_META)
+
+    def test_identical_input_retains_original_bytes(self):
+        result = merge(self.t, self.c, self.t, self.c)
+        self.assertEqual((result.tree_bytes, result.class_bytes), (self.t, self.c))
+        self.assertEqual((result.added_edges, result.added_labels), (0, 0))
+        self.assertEqual(result.skipped_edge_conflicts, 0)
+
+    def test_automatically_adds_new_edges_and_metadata_without_model(self):
+        t = tree(BASE_EDGE, ("Child", "New", "", "contains", "new"))
+        c = meta(BASE_META, ("New", "新", "description", ""))
+        with patch("builtins.open", side_effect=AssertionError("no file access")):
+            result = merge(self.t, self.c, t, c)
+        self.assertEqual((result.added_edges, result.added_labels), (1, 1))
+        self.assertTrue(result.tree_bytes.startswith(self.t))
+        self.assertTrue(result.class_bytes.startswith(self.c))
+        self.assertIn(("Child", "New"), comments.project_tree(result.tree_bytes)["active_keys"])
+        self.assertEqual(result, merge(self.t, self.c, t, c))
+        with self.assertRaises(FrozenInstanceError):
+            result.tree_bytes = b"changed"
+
+    def test_conflicts_preserve_local_without_manual_decisions(self):
+        result = merge(self.t, self.c,
+            tree(("Root", "Child", "", "other", "changed")),
+            meta(("Child", "外部", "changed", "")))
+        self.assertEqual(result.tree_bytes, self.t)
+        self.assertEqual(result.class_bytes, self.c)
+        self.assertEqual((result.skipped_edge_conflicts, result.skipped_label_conflicts), (1, 1))
+
+    def test_disabled_local_target_stays_disabled(self):
+        t = tree(BASE_EDGE, ("#Root", "Dormant", "", "contains", "disabled"))
+        c = meta(BASE_META, ("Dormant", "停用", "", ""))
+        result = merge(t, c, tree(BASE_EDGE, ("Root", "Dormant", "", "contains", "")), c)
+        self.assertEqual(result.tree_bytes, t)
+        self.assertNotIn(("Root", "Dormant"), comments.project_tree(result.tree_bytes)["active_keys"])
+
+    def test_external_disabled_edges_are_not_activated(self):
+        result = merge(self.t, self.c,
+            tree(BASE_EDGE, ("#Root", "Dormant", "", "contains", "")),
+            meta(BASE_META, ("Dormant", "停用", "", "")))
+        self.assertEqual(result.tree_bytes, self.t)
+        self.assertEqual(result.skipped_external_disabled, 1)
+        self.assertEqual(result.added_labels, 1)
+
+    def test_metadata_only_new_label_is_allowed(self):
+        result = merge(self.t, self.c, self.t,
+                       meta(BASE_META, ("Future", "未來", "", "")))
+        self.assertEqual(result.added_labels, 1)
+        self.assertEqual(result.tree_bytes, self.t)
+
+    def test_missing_new_node_metadata_refused(self):
+        with self.assertRaises(wire.SnapshotWireError):
+            merge(self.t, self.c, tree(BASE_EDGE, ("Child", "New", "", "contains", "")), self.c)
+
+    def test_new_edge_exact_duplicates_deduplicated(self):
+        edge = ("Child", "New", "", "contains", "")
+        result = merge(self.t, self.c, tree(BASE_EDGE, edge, edge),
+                       meta(BASE_META, ("New", "新", "", "")))
+        self.assertEqual(result.added_edges, 1)
+        self.assertEqual(comments.project_tree(result.tree_bytes)["active_keys"][("Child", "New")], 1)
+
+    def test_new_edge_conflicting_records_fail_closed(self):
+        with self.assertRaises(wire.SnapshotWireError):
+            merge(self.t, self.c, tree(BASE_EDGE, ("Child", "New", "", "contains", ""),
+                ("Child", "New", "", "other", "")), meta(BASE_META, ("New", "新", "", "")))
+
+    def test_mixed_case_alias_does_not_replace_existing_label(self):
+        result = merge(self.t, self.c, tree(("root", "child", "", "contains", "")),
+                       meta(("child", "外部", "", "")))
+        self.assertEqual((result.tree_bytes, result.class_bytes), (self.t, self.c))
+
+    def test_pins_and_committed_generation_required(self):
+        for changes in ({"expected_snapshot_id": "0"*64},
+                        {"expected_version_id": "0"*64}):
+            with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
+                merge(self.t, self.c, self.t, self.c, **changes)
+        files, sid, vid = fixture(tree=self.t, meta=self.c, Source="UNINITIALIZED_COMPATIBILITY_FALLBACK")
+        with self.assertRaises(wire.SnapshotWireError):
+            merge(self.t, self.c, self.t, self.c, external_payloads=files,
+                  expected_snapshot_id=sid, expected_version_id=vid)
+
+    def test_appending_after_missing_newline_preserves_local_content(self):
+        t, c = self.t.rstrip(b"\r\n"), self.c.rstrip(b"\r\n")
+        result = merge(t, c, tree(BASE_EDGE, ("Child", "New", "", "contains", "")),
+                       meta(BASE_META, ("New", "新", "", "")))
+        self.assertTrue(result.tree_bytes.startswith(t + b"\n"))
+        self.assertTrue(result.class_bytes.startswith(c + b"\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
