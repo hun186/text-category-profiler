@@ -16,7 +16,7 @@ class LabelNormalizer:
         LabelList = [' '.join([CapWords(SW, ignorePreposition = False)
                                for SW in x.split(" ")]) for x in LabelList]
         #除去空白Label
-        LabelList = list(filter((None).__ne__, LabelList))
+        LabelList = [label for label in LabelList if label is not None]
         #unique並排序
         if UniqueSorted == True:
             LabelList = sorted(set(LabelList))
