@@ -133,6 +133,7 @@ def run(port: int, evidence: Path) -> None:
                         return {
                             nodes: c.nn.get(), edges: c.ee.get(),
                             original: c.props?.data?.nodes ?? [],
+                            originalEdges: c.props?.data?.edges ?? [],
                             scale: c.net?.getScale?.() ?? null,
                             // This is the vis-network LayoutEngine itself,
                             // not just a Dash radio value or pending React prop.
@@ -185,6 +186,14 @@ def run(port: int, evidence: Path) -> None:
                     and len(s["nodes"]) == len(s["original"]),
                 )
                 assert all(isinstance(n["id"], str) for n in collapsed["nodes"])
+                # Pin the actual unfiltered server-supplied graph before any
+                # search/filter operations. Taxonomy evolves independently of
+                # the historical 77-node TW Affairs subtree.
+                expected_nodes = {n["id"] for n in collapsed["original"]}
+                expected_edges = {str(e["id"]) for e in collapsed["originalEdges"]}
+                assert len(expected_nodes) > 20 and len(expected_edges) > 10
+                assert len(expected_nodes) == len(collapsed["original"])
+                assert len(expected_edges) == len(collapsed["originalEdges"])
 
                 # A real mouse drag against the actual vis-network canvas,
                 # not a synthetic DataSet update or imperative moveNode().
@@ -330,8 +339,10 @@ def run(port: int, evidence: Path) -> None:
                 # browser controls, observe live visdcc DataSets and restoration.
                 clean = until(
                     "full graph restored before Filter/Color/Size",
-                    lambda s: len(s["nodes"]) == 77
-                    and len(s["edges"]) > 10
+                    lambda s: len(s["nodes"]) == len(expected_nodes)
+                    and {n["id"] for n in s["nodes"]} == expected_nodes
+                    and len(s["edges"]) == len(expected_edges)
+                    and {str(e["id"]) for e in s["edges"]} == expected_edges
                     and all(not n.get("hidden") for n in s["nodes"]),
                 )
                 original_nodes = {n["id"] for n in clean["nodes"]}
