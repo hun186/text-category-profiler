@@ -11,7 +11,7 @@ from DatasetConverter.taxonomy import taxonomy_config_from_namespace
 from DatasetConverter.taxonomy import validate_taxonomy
 from BertScript.class_table_metadata import load_class_table
 from text_category_profiler.pipeline.configuration import (prepared_taxonomy_paths, load_prepared_taxonomy,
-    publish_prepared_taxonomy, PipelinePlan)
+    publish_prepared_taxonomy, prepare_startup_taxonomy, PipelinePlan)
 from tests.test_bl002_pair_difference_preview import tree, meta, BASE_EDGE, BASE_META
 
 
@@ -170,6 +170,76 @@ class TaxonomyValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepared_taxonomy_paths(SimpleNamespace(PreparedTaxonomy=True,
                     TopicTreeDir="relative", TopicTreeFiles="TopicTree.csv"))
+
+    def test_startup_local_only_has_no_io_and_rejects_manual_prepared_flag(self):
+        args = SimpleNamespace(PreparedTaxonomy=False, TaxonomyLoadMode="LocalOnly")
+        plan = PipelinePlan(args, (), (), "test", False, False)
+        with __import__("unittest.mock", fromlist=["patch"]).patch(
+                "text_category_profiler.pipeline.configuration._read_local_taxonomy_file",
+                side_effect=AssertionError("LocalOnly must not read new files")):
+            self.assertIs(prepare_startup_taxonomy(plan), plan)
+            args.AutoCollectorSnapshotDir = "unexpected"
+            with self.assertRaisesRegex(ValueError, "REQUIRE_SMART_MERGE"):
+                prepare_startup_taxonomy(plan)
+            args.PreparedTaxonomy = True
+            with self.assertRaisesRegex(ValueError, "internal handoff"):
+                prepare_startup_taxonomy(plan)
+
+    def test_smart_merge_startup_reads_once_and_publishes_fixed_pair(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import patch
+        from scripts import bl002_snapshot_wire_preview as wire
+        from tests.test_bl002_snapshot_wire_preview import fixture
+        with TemporaryDirectory() as directory:
+            parent = Path(directory)
+            source = parent / "local"
+            source.mkdir()
+            runs = parent / "runs"
+            runs.mkdir()
+            primary, metadata = tree(BASE_EDGE), meta(BASE_META)
+            merged_tree = tree(BASE_EDGE, ("Child", "New", "", "contains", ""))
+            merged_class = meta(BASE_META, ("New", "新", "", ""))
+            (source / "TopicTree.csv").write_bytes(primary)
+            (source / "ClassTable.csv").write_bytes(metadata)
+            (source / "TopicTree_AK4.csv").write_bytes(b"fixed supplemental")
+            files, sid, vid = fixture(tree=merged_tree, meta=merged_class)
+            verified = wire.verify_wire_pair(files, expected_snapshot_id=sid,
+                                             expected_version_id=vid)
+            acquisition = ModuleType("scripts.bl002_snapshot_directory_preview")
+            acquisition.read_snapshot_preview = Mock(return_value=verified)
+            merger = ModuleType("text_category_profiler.pipeline.taxonomy_merge")
+            merger.merge_verified_taxonomy = Mock(return_value=SimpleNamespace(
+                tree_bytes=merged_tree, class_bytes=merged_class))
+            args = SimpleNamespace(PreparedTaxonomy=False, TaxonomyLoadMode="SmartMerge",
+                TopicTreeDir=str(source), TopicTreeFiles="TopicTree.csv,TopicTree_AK4.csv",
+                AutoCollectorSnapshotDir=str(parent / "export"),
+                AutoCollectorSnapshotId=sid, AutoCollectorVersionId=vid)
+            plan = PipelinePlan(args, (), (), "test", False, False)
+            with patch.dict(sys.modules, {acquisition.__name__: acquisition,
+                                         merger.__name__: merger}):
+                prepared = prepare_startup_taxonomy(plan, run_parent=runs)
+                acquisition.read_snapshot_preview.assert_called_once_with(
+                    args.AutoCollectorSnapshotDir, expected_snapshot_id=sid, expected_version_id=vid)
+                merger.merge_verified_taxonomy.assert_called_once_with(
+                    local_tree=primary, local_class=metadata, external=verified,
+                    expected_snapshot_id=sid, expected_version_id=vid)
+                paths, class_path = prepared_taxonomy_paths(prepared.args)
+                self.assertEqual(Path(paths[0]).read_bytes(), merged_tree)
+                self.assertEqual(Path(paths[1]).read_bytes(), b"fixed supplemental")
+                self.assertEqual(Path(class_path).read_bytes(), merged_class)
+                self.assertEqual((source / "TopicTree.csv").read_bytes(), primary)
+                with self.assertRaisesRegex(ValueError, "internal handoff"):
+                    prepare_startup_taxonomy(prepared, run_parent=runs)
+            self.assertEqual(len(list(runs.iterdir())), 1)
+            self.assertFalse(plan.args.PreparedTaxonomy)
+
+    def test_smart_merge_missing_pins_rejected_without_acquisition(self):
+        args = SimpleNamespace(PreparedTaxonomy=False, TaxonomyLoadMode="SmartMerge",
+                               AutoCollectorSnapshotDir="export")
+        plan = PipelinePlan(args, (), (), "test", False, False)
+        with self.assertRaisesRegex(ValueError, "TRUSTED_PINS"):
+            prepare_startup_taxonomy(plan)
 
     def test_startup_publication_retains_unique_complete_pair_and_order(self):
         with TemporaryDirectory() as directory:
