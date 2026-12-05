@@ -130,6 +130,43 @@ class BrowserAcceptanceTests(unittest.TestCase):
         self.expect(self.field("candidate")).not_to_contain_text("候選版本：")
         self.assertFalse(self.errors)
 
+    def test_browser_download_restore_and_resume(self):
+        self.item("TREE_ENDPOINT")
+        self.record("採用外部資料列", 1)
+        with self.page.expect_download() as info:
+            self.field("export").click()
+        downloaded = info.value
+        self.assertEqual(downloaded.suggested_filename, bench.DRAFT_FILENAME)
+        raw = downloaded.path().read_bytes()
+        self.assertNotIn(b"Demo Added", raw)
+        self.item("CLASS_LABEL")
+        self.record("採用外部資料列", 2)
+        self.field("preview").click()
+        self.expect(self.field("candidate")).to_contain_text("CANDIDATE_PREVIEW_ONLY")
+        self.page.reload()
+        self.expect(self.field("progress")).to_contain_text("已完成 0 / 2")
+        self.field("upload").locator("input[type=file]").set_input_files(
+            {"name": bench.DRAFT_FILENAME, "mimeType": "application/json", "buffer": raw})
+        self.expect(self.field("upload-status")).to_contain_text("已選擇草稿")
+        self.expect(self.field("progress")).to_contain_text("已完成 0 / 2")
+        self.field("restore").click()
+        self.expect(self.field("message")).to_contain_text("草稿已恢復")
+        self.expect(self.field("progress")).to_contain_text("已完成 1 / 2")
+        self.expect(self.field("candidate")).to_contain_text("尚未產生候選預覽")
+        self.expect(self.field("preview")).to_be_disabled()
+        self.item("CLASS_LABEL")
+        self.record("採用外部資料列", 2)
+        self.field("preview").click()
+        self.expect(self.field("candidate")).to_contain_text("CANDIDATE_PREVIEW_ONLY")
+        self.field("upload").locator("input[type=file]").set_input_files(
+            {"name": "invalid.json", "mimeType": "application/json", "buffer": b"{}"})
+        self.expect(self.field("upload-status")).to_contain_text("2 bytes")
+        self.field("restore").click()
+        self.expect(self.field("message")).to_contain_text("草稿匯入驗證失敗")
+        self.expect(self.field("progress")).to_contain_text("已完成 2 / 2")
+        self.expect(self.field("candidate")).to_contain_text("尚未產生候選預覽")
+        self.assertFalse(self.errors)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,12 @@
 """Real HTTP callback regression tests for the unserved workbench."""
+import base64
 import unittest
+from unittest.mock import patch
 
 from scripts import bl002_review_workbench_preview as bench
 from scripts import bl002_review_decision_preview as decision
+from scripts import bl002_review_draft_preview as draft_wire
+from scripts import bl002_snapshot_wire_preview as wire
 from scripts import bl002_multi_claim_preview as multi
 from tests.test_bl002_pair_difference_preview import tree, meta, BASE_EDGE, BASE_META
 from tests.test_bl002_three_way_difference_preview import pair
@@ -43,17 +47,23 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_json()["response"]
 
-    def operate(self, item=None, action=None, *, preview=False, data=None):
+    def operate(self, item=None, action=None, *, preview=False, data=None,
+                restore=False, upload=None):
         return self.callback(
             [("draft", "data"), ("progress", "children"), ("preview", "disabled"),
              ("candidate", "children"), ("message", "children")],
-            [("edit", "n_clicks", 1), ("preview", "n_clicks", 1 if preview else 0)],
+            [("edit", "n_clicks", 1), ("preview", "n_clicks", 1 if preview else 0),
+             ("restore", "n_clicks", 1 if restore else 0)],
             [("item", "value", item), ("choice", "value", action),
-             ("draft", "data", self.draft if data is None else data)],
-            "preview.n_clicks" if preview else "edit.n_clicks")
+             ("draft", "data", self.draft if data is None else data),
+             ("upload", "contents", upload)],
+            "restore.n_clicks" if restore else ("preview.n_clicks" if preview else "edit.n_clicks"))
+
+    def choice(self, item, action):
+        return item + ":" + self.draft["ClaimsId"] + ":" + action
 
     def record(self, item, action):
-        result = self.operate(item, item + ":" + action)
+        result = self.operate(item, self.choice(item, action))
         self.draft = result[cid("draft")]["data"]
         return result
 
@@ -91,10 +101,10 @@ class WorkbenchTests(unittest.TestCase):
     def test_real_detail_callback_binds_choices(self):
         item = self.packet["Items"][0]["ItemId"]
         result = self.callback([("detail", "children"), ("choice", "options"),
-            ("choice", "value")], [("item", "value", item)], [], "item.value")
+            ("choice", "value")], [("item", "value", item), ("draft", "data", self.draft)], [], "item.value")
         self.assertIn("逐筆分類差異審核", str(result))
         self.assertIsNone(result[cid("choice")]["value"])
-        self.assertTrue(all(o["value"].startswith(item + ":")
+        self.assertTrue(all(o["value"].startswith(item + ":" + self.draft["ClaimsId"] + ":")
                             for o in result[cid("choice")]["options"]))
 
     def test_complete_review_candidate_and_edit_clears_preview(self):
@@ -112,7 +122,7 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_stale_choice_and_forged_action_rejected(self):
         a, b = [i["ItemId"] for i in self.packet["Items"]]
-        for choice in (a + ":TAKE_EXTERNAL", b + ":APPROVE", None):
+        for choice in (self.choice(a, "TAKE_EXTERNAL"), self.choice(b, "APPROVE"), None):
             result = self.operate(b, choice)
             self.assertNotIn(cid("draft"), result)
             self.assertIn("操作驗證失敗", str(result))
@@ -132,11 +142,95 @@ class WorkbenchTests(unittest.TestCase):
         progress = multi.start_review(**self.args)
         self.draft = {"Claims": progress["Claims"], "ClaimsId": progress["ClaimsId"]}
         item = self.packet["Items"][0]["ItemId"]
-        result = self.operate(item, item + ":TAKE_EXTERNAL")
+        result = self.operate(item, self.choice(item, "TAKE_EXTERNAL"))
         self.assertIn("操作驗證失敗", str(result))
         self.assertNotIn(cid("draft"), result)
         result = self.record(item, "DEFER")
         self.assertTrue(result[cid("preview")]["disabled"])
+
+    def download(self, data=None):
+        return self.callback([("download", "data"), ("export-message", "children")],
+            [("export", "n_clicks", 1)], [("draft", "data",
+             self.draft if data is None else data)], "export.n_clicks")
+
+    @staticmethod
+    def upload_data(raw):
+        return "data:application/json;base64," + base64.b64encode(raw).decode("ascii")
+
+    def test_download_then_restore_revalidates_and_clears_candidate(self):
+        first, second = [i["ItemId"] for i in self.packet["Items"]]
+        self.record(first, "TAKE_EXTERNAL")
+        saved = dict(self.draft)
+        raw = draft_wire.export_draft(claims=saved["Claims"],
+            expected_claims_id=saved["ClaimsId"], **self.args)
+        downloaded = self.download()[cid("download")]["data"]
+        self.assertEqual(downloaded["filename"], bench.DRAFT_FILENAME)
+        self.assertEqual(downloaded["content"].encode("ascii"), raw)
+        self.assertFalse(downloaded["base64"])
+        self.record(second, "TAKE_EXTERNAL")
+        self.assertIn("CANDIDATE_PREVIEW_ONLY", str(self.operate(preview=True)))
+        stale = self.choice(first, "REMOVE")
+        result = self.operate(restore=True, upload=self.upload_data(raw))
+        self.draft = result[cid("draft")]["data"]
+        self.assertEqual(self.draft, saved)
+        self.assertTrue(result[cid("preview")]["disabled"])
+        self.assertIn("已完成 1 / 2", str(result))
+        self.assertIn("尚未產生候選預覽", str(result))
+        self.assertIn("候選資料須重新驗證", str(result))
+        self.assertIn("操作驗證失敗", str(self.operate(first, stale)))
+
+    def test_complete_restore_requires_explicit_candidate_preview(self):
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "TAKE_EXTERNAL")
+        raw = self.download()[cid("download")]["data"]["content"].encode("ascii")
+        self.record(self.packet["Items"][0]["ItemId"], "REMOVE")
+        with patch.object(multi.candidate, "build_candidate_preview",
+                          side_effect=AssertionError("restore must not build")):
+            result = self.operate(restore=True, upload=self.upload_data(raw))
+        self.draft = result[cid("draft")]["data"]
+        self.assertFalse(result[cid("preview")]["disabled"])
+        self.assertIn("尚未產生候選預覽", str(result))
+        self.assertNotIn("候選版本：", str(result))
+        self.assertIn("CANDIDATE_PREVIEW_ONLY", str(self.operate(preview=True)))
+
+    def test_bad_or_stale_import_preserves_current_draft(self):
+        self.record(self.packet["Items"][0]["ItemId"], "DEFER")
+        prior = dict(self.draft)
+        other = inputs()
+        p = multi.start_review(**other)
+        raw = draft_wire.export_draft(claims=p["Claims"],
+            expected_claims_id=p["ClaimsId"], **other)
+        for upload in (None, "data:application/json;base64,***",
+                       self.upload_data(b"{}"), self.upload_data(raw)):
+            with self.subTest(upload=upload):
+                result = self.operate(restore=True, upload=upload)
+                self.assertNotIn(cid("draft"), result)
+                self.assertIn("草稿匯入驗證失敗；保留本頁決策", str(result))
+                self.assertIn("暫緩 1", str(result))
+                self.assertIn("尚未產生候選預覽", str(result))
+        self.assertEqual(self.draft, prior)
+
+    def test_download_rejects_bad_revision(self):
+        result = self.download(dict(self.draft, ClaimsId="0"*64))
+        self.assertNotIn(cid("download"), result)
+        self.assertIn("草稿驗證失敗", str(result))
+
+    def test_upload_decoder_validates_bounds_and_encoding(self):
+        self.assertEqual(bench.decode_draft_upload(self.upload_data(b"{}")), b"{}")
+        for bad in (None, [], "", "data:,e30=", "data:;base64,***",
+                    "data:"+"x"*129+";base64,e30=", "data:;base64,",
+                    "data:;base64,中文"):
+            with self.subTest(bad=bad), self.assertRaises(wire.SnapshotWireError):
+                bench.decode_draft_upload(bad)
+        with patch.object(draft_wire, "MAX_DRAFT_BYTES", 2):
+            with self.assertRaises(wire.SnapshotWireError):
+                bench.decode_draft_upload(self.upload_data(b"abc"))
+
+    def test_selecting_file_alone_does_not_mutate_claims(self):
+        self.assertEqual(len([k for k in self.app.callback_map if "draft.data" in k]), 1)
+        result = self.client.get("/_dash-layout")
+        self.assertIn("僅選擇檔案不會修改決策", str(result.get_json()))
+        self.assertEqual(self.app.server.config["MAX_CONTENT_LENGTH"], 8_000_000)
 
 
 if __name__ == "__main__":

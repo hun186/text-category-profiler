@@ -59,3 +59,5 @@ On a local machine, install Dash and Playwright and run
 `python -m playwright install chromium` before opt-in browser testing.
 Ordinary dependency-light discovery does not start the browser or server.
 The browser acceptance uses a separate ephemeral loopback port.
+
+The workbench draft transfer controls download `bl002-review-draft.json` explicitly. Selecting that file after a refresh does not change decisions until the replace-import button is clicked. Import requires the same three pinned pairs and valid claims; an invalid import preserves the current draft and clears any candidate preview. Export before closing the page; no auto-save or server-side persistence is provided. The JSON is an unverified draft, not a signed approval, and candidate validation must be rerun after restore.
