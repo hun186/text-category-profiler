@@ -63,8 +63,9 @@ def JaalViewMain(
     QueryRoot="TW Affairs",
     createMode=False,
     hostIP="127.0.0.1",
+    tree_files=None,
 ):
-    tpcTree = LoadTree([str(path) for path in TREE_FILES])
+    tpcTree = LoadTree([str(path) for path in (TREE_FILES if tree_files is None else tree_files)])
     #tpcTree = LoadTree(TreeFile,
                            #OnlyLettersDigitsLabels= OnlyLettersDigitsLabels)
     RootTopics = GetRoots(tpcTree)
