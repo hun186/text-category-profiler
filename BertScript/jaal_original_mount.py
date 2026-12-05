@@ -58,9 +58,9 @@ CANDIDATE_JS_FILES = PORTABLE_JS_FILES + ("18.jaal_community_collapse.js",)
 LOCAL_BOOTSTRAP = "bootstrap@5.3.1/bootstrap.min.css"
 
 
-def subtree_stats(root):
+def subtree_stats(root, graph=None):
     """Count descendants and induced edges with no Jaal app construction."""
-    edges, nodes, adjacency = load_graph()
+    edges, nodes, adjacency = load_graph() if graph is None else graph
     if not isinstance(root, str) or not root.strip() or root.strip() not in nodes:
         raise ValueError("請輸入 TopicTree 中存在的英文 ClassLabel。")
     root = root.strip()
@@ -336,7 +336,7 @@ def _register_embedded_jaal_visible_labels(app, candidate=None):
     )
 
 
-def _add_embedded_jaal_sidebar_toggle(layout, candidate=None):
+def _add_embedded_jaal_sidebar_toggle(layout, candidate=None, class_path=None):
     """Add a toggle without rebuilding the original Jaal graph or controls.
 
     Only the Jaal-owned 3/9 Bootstrap columns are decorated. The button lives
@@ -411,7 +411,7 @@ def _add_embedded_jaal_sidebar_toggle(layout, candidate=None):
     # Only the already-loaded subgraph's IDs are sent to the browser.
     # Empty ClassTable CT values or absent rows fall back to English at render.
     translations = _class_table_labels_for_nodes(
-        (node["id"] for node in network.data["nodes"])
+        (node["id"] for node in network.data["nodes"]), path=class_path
     )
     chinese_choice = dcc.Checklist(
         id="jaal-original-chinese-labels",
@@ -564,7 +564,7 @@ def _register_embedded_jaal_sidebar_toggle(app):
     )
 
 
-def prefix_original_jaal(original_app, prefix):
+def prefix_original_jaal(original_app, prefix, *, class_path=None):
     """Preserve Jaal's actual layout/callbacks in a correctly prefixed Dash.
 
     Jaal.create() constructs Dash without a path argument; modern Dash marks
@@ -622,7 +622,9 @@ def prefix_original_jaal(original_app, prefix):
         )
     _normalize_original_jaal_logo(original_app.layout)
     _remove_embedded_jaal_outer_row_gutters(original_app.layout)
-    base_options = _add_embedded_jaal_sidebar_toggle(original_app.layout, candidate)
+    base_options = (_add_embedded_jaal_sidebar_toggle(original_app.layout, candidate)
+                    if class_path is None else
+                    _add_embedded_jaal_sidebar_toggle(original_app.layout, candidate, class_path))
     # A stable content boundary lets the *child* iframe measure actual
     # rendered height (logo + controls + graph), independent of the original
     # visdcc graph's 600px canvas and the parent's initial fallback height.
@@ -641,14 +643,17 @@ def prefix_original_jaal(original_app, prefix):
     return child_app
 
 
-def _make_original_jaal(root, prefix):
+def _make_original_jaal(root, prefix, *, tree_files=None, class_path=None):
     """Re-use exact historic Jaal data pipeline, layout, and UI callbacks."""
     from BertScript.jaal_runtime_diagnostics import check_dash_visdcc_compatibility
     check_dash_visdcc_compatibility()
     from ClassesTree.Visualization.jaal.jaalViewer import JaalViewMain
 
-    original_app = JaalViewMain(QueryRoot=root, createMode=True)
-    return prefix_original_jaal(original_app, prefix)
+    if tree_files is None:
+        original_app = JaalViewMain(QueryRoot=root, createMode=True)
+        return prefix_original_jaal(original_app, prefix)
+    original_app = JaalViewMain(QueryRoot=root, createMode=True, tree_files=tree_files)
+    return prefix_original_jaal(original_app, prefix, class_path=class_path)
 
 
 def _response(start_response, status, message):
@@ -667,6 +672,19 @@ class OriginalJaalRouter:
         self._roots = OrderedDict()
         self._apps = {}
         self._build_app = build_app or _make_original_jaal
+        self._prepared = None
+
+    def configure_prepared(self, graph, tree_files, class_path):
+        """Bind once before hosting; never switch an active graph's source."""
+        with self._lock:
+            if self._prepared is not None or self._roots or self._apps:
+                raise RuntimeError("Jaal taxonomy source already fixed")
+            self._prepared = (graph, tuple(tree_files), class_path)
+
+    def root_nodes(self):
+        if self._prepared is None:
+            return load_graph()[1]
+        return self._prepared[0][1]
 
     def mount(self, flask_server):
         """Install the same-origin, same-port submount before server start."""
@@ -683,7 +701,8 @@ class OriginalJaalRouter:
 
     def prepare(self, root=DEFAULT_ROOT, *, confirmed_large=False):
         """No heavy Jaal calculation; register only after explicit user click."""
-        stats = subtree_stats(root)
+        stats = (subtree_stats(root) if self._prepared is None else
+                 subtree_stats(root, graph=self._prepared[0]))
         if stats["nodes"] < 2:
             raise ValueError("此類別沒有可繪製的子樹關係；請選其他根類別。")
         if stats["nodes"] > HEAVY_NODE_LIMIT or stats["edges"] > HEAVY_EDGE_LIMIT:
@@ -716,7 +735,12 @@ class OriginalJaalRouter:
             if key not in self._apps:
                 try:
                     prefix = f"{MOUNT_PATH}/{key}/"
-                    self._apps[key] = self._build_app(root, prefix)
+                    if self._prepared is None:
+                        self._apps[key] = self._build_app(root, prefix)
+                    else:
+                        _, tree_files, class_path = self._prepared
+                        self._apps[key] = self._build_app(root, prefix,
+                            tree_files=tree_files, class_path=class_path)
                 except Exception as exc:
                     # Keep the main Dash server alive. The public iframe
                     # remains deliberately generic, but the local server
