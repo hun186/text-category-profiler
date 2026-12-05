@@ -190,6 +190,44 @@ def build_pipeline_plan(
     )
 
 
+def prepared_taxonomy_paths(args):
+    """Resolve already-prepared, run-local files, without filesystem access.
+
+    The internal opt-in is a consumer handoff, not external snapshot
+    acquisition or verification. Legacy callers keep their existing defaults.
+    All selected trees are explicit absolute paths in the prepared directory,
+    so a same-named CSV in the current directory cannot shadow the run pair.
+    """
+    if not getattr(args, "PreparedTaxonomy", False):
+        return None
+    directory = args.TopicTreeDir
+    if (not isinstance(directory, str) or not os.path.isabs(directory)
+            or "\x00" in directory or not isinstance(args.TopicTreeFiles, str)):
+        raise ValueError("PREPARED_TAXONOMY_REQUIRES_ABSOLUTE_DIRECTORY")
+    names = tuple(name.strip() for name in args.TopicTreeFiles.split(","))
+    if (not names or "TopicTree.csv" not in names
+            or len({name.casefold() for name in names}) != len(names)
+            or any(not name or name in (".", "..") or name.casefold() == "classtable.csv"
+                   or any(ch in name for ch in ("/", "\\", ":", "\x00"))
+                   for name in names)):
+        raise ValueError("PREPARED_TAXONOMY_INVALID_TREE_NAMES")
+    return (tuple(os.path.join(directory, name) for name in names),
+            os.path.join(directory, "ClassTable.csv"))
+
+
+def load_prepared_taxonomy(args, *, tree_loader, class_loader):
+    """Consume the explicitly selected local files via existing loaders.
+
+    Do not fallback to default files if either prepared input is unreadable.
+    The root startup layer must publish and retain the pair before use.
+    """
+    paths = prepared_taxonomy_paths(args)
+    if paths is None:
+        return None
+    trees, metadata = paths
+    return tree_loader(list(trees), TreeSourceDir=args.TopicTreeDir), class_loader(metadata)
+
+
 def normalize_weitech_input_base(value):
     """Keep a literal directory *name* when appending the running-state suffix.
 
