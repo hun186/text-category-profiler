@@ -35,6 +35,9 @@ on:
       - "tests/test_bl002_multi_claim_preview.py"
       - "scripts/bl002_review_workbench_preview.py"
       - "tests/test_bl002_review_workbench_preview.py"
+      - "scripts/bl002_review_demo_preview.py"
+      - "tests/test_bl002_review_demo_preview.py"
+      - "run-bl002-review-demo.bat"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
       - "text_category_profiler/core/utilities.py"
@@ -77,6 +80,9 @@ on:
       - "tests/test_bl002_multi_claim_preview.py"
       - "scripts/bl002_review_workbench_preview.py"
       - "tests/test_bl002_review_workbench_preview.py"
+      - "scripts/bl002_review_demo_preview.py"
+      - "tests/test_bl002_review_demo_preview.py"
+      - "run-bl002-review-demo.bat"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
       - "text_category_profiler/core/utilities.py"
@@ -137,3 +143,26 @@ jobs:
       - run: python -m pip install dash
       - run: python -c "import dash; print(dash.__version__)"
       - run: python -m unittest -v tests.test_bl002_review_panel_preview tests.test_bl002_review_app_preview tests.test_bl002_item_review_gui_preview tests.test_bl002_review_workbench_preview
+
+  browser-acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install dash playwright
+      - if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: python -m playwright install chromium
+      - run: python -m unittest -v tests.test_bl002_review_demo_preview
+        env:
+          BL002_BROWSER_ACCEPTANCE: "1"
