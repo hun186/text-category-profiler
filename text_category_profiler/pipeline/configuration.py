@@ -6,7 +6,8 @@ import ntpath
 import os
 import platform
 import sys
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from text_category_profiler.filesystem.no_replace import (
@@ -213,6 +214,58 @@ def prepared_taxonomy_paths(args):
         raise ValueError("PREPARED_TAXONOMY_INVALID_TREE_NAMES")
     return (tuple(os.path.join(directory, name) for name in names),
             os.path.join(directory, "ClassTable.csv"))
+
+
+def publish_prepared_taxonomy(plan, *, tree_bytes, class_bytes,
+                              supplementary, run_parent):
+    """Publish the already-merged local pair once, before runtime activation.
+
+    Only trusted, acquired bytes enter this helper. It is not an external
+    reader and does not authorize Smart Merge. The root caller must complete
+    the approved acquisition and merge before invoking it. Retain the unique
+    local directory for child processes (including detached model training);
+    the existing dataset record is the long-term evidence.
+    """
+    from scripts import bl002_snapshot_wire_preview as wire
+
+    args = copy.deepcopy(plan.args)
+    if getattr(args, "PreparedTaxonomy", False):
+        raise ValueError("PREPARED_TAXONOMY_ALREADY_FIXED")
+    parent = Path(run_parent)
+    if (not parent.is_absolute() or not parent.is_dir()
+            or _is_link_or_reparse(parent)):
+        raise ValueError("PREPARED_TAXONOMY_REQUIRES_LOCAL_RUN_PARENT")
+    args.PreparedTaxonomy = True
+    args.TopicTreeDir = str(parent)
+    paths, _ = prepared_taxonomy_paths(args)
+    names = tuple(Path(path).name for path in paths)
+    reserved = {"CON", "PRN", "AUX", "NUL", *("COM"+str(i) for i in range(1, 10)),
+                *("LPT"+str(i) for i in range(1, 10))}
+    if any(not name.lower().endswith(".csv") or name.split(".")[0].upper() in reserved
+           or any(ord(ch) < 32 or ch in '<>"|?*' for ch in name)
+           for name in names):
+        raise ValueError("PREPARED_TAXONOMY_INVALID_CSV_NAME")
+    if type(supplementary) is not dict or set(supplementary) != set(names) - {"TopicTree.csv"}:
+        raise ValueError("PREPARED_TAXONOMY_SUPPLEMENTARY_SET_MISMATCH")
+    payloads = {"TopicTree.csv": tree_bytes, "ClassTable.csv": class_bytes, **supplementary}
+    if any(type(raw) is not bytes or not 1 <= len(raw) <= wire.MAX_CSV_BYTES
+           for raw in payloads.values()):
+        raise ValueError("PREPARED_TAXONOMY_INVALID_BYTES")
+    # Only the primary pair uses the strict exchange schema. Supplemental
+    # graphs retain the existing loader's format and configured order.
+    wire.parse_rows(tree_bytes, wire.TREE_HEADERS, metadata=False)
+    wire.parse_rows(class_bytes, wire.CLASS_HEADERS, metadata=True)
+    directory = Path(tempfile.mkdtemp(prefix="tcf-taxonomy-", dir=parent))
+    for name, raw in payloads.items():
+        target = directory / name
+        with target.open("xb") as handle:
+            handle.write(raw)
+        if target.read_bytes() != raw:
+            raise RuntimeError("PREPARED_TAXONOMY_WRITE_MISMATCH")
+    args.TopicTreeDir = str(directory)
+    # Return a new plan only after every file was created and checked. The
+    # original plan and source settings are untouched even if a write fails.
+    return replace(plan, args=args)
 
 
 def load_prepared_taxonomy(args, *, tree_loader, class_loader):
