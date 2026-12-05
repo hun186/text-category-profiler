@@ -83,6 +83,33 @@ def merge_taxonomy(*, local_tree, local_class, external_payloads,
     """
     external = wire.verify_wire_pair(external_payloads,
         expected_snapshot_id=expected_snapshot_id, expected_version_id=expected_version_id)
+    return merge_verified_taxonomy(local_tree=local_tree, local_class=local_class,
+        external=external, expected_snapshot_id=expected_snapshot_id,
+        expected_version_id=expected_version_id)
+
+
+def merge_verified_taxonomy(*, local_tree, local_class, external,
+                            expected_snapshot_id, expected_version_id):
+    """Merge the verified in-process result of the approved wire reader.
+
+    The caller must obtain this object from the committed snapshot verifier;
+    it is not an authentication token or a substitute for safe acquisition.
+    Recheck explicit pins and pair bytes before using it. No filesystem access.
+    """
+    if (type(external) is not wire.VerifiedWirePair
+            or not wire.valid_id(expected_snapshot_id)
+            or not wire.valid_id(expected_version_id)
+            or external.snapshot_id != expected_snapshot_id
+            or external.version_id != expected_version_id
+            or type(external.tree_bytes) is not bytes
+            or type(external.class_bytes) is not bytes
+            or not 1 <= len(external.tree_bytes) <= wire.MAX_CSV_BYTES
+            or not 1 <= len(external.class_bytes) <= wire.MAX_CSV_BYTES):
+        raise wire.SnapshotWireError("verified external pair and explicit pins required")
+    pair_id = wire.digest(("ATEI_PAIR_BACKUP_V1\n" + wire.digest(external.tree_bytes)
+                          + "\n" + wire.digest(external.class_bytes)).encode("ascii"))
+    if pair_id != expected_version_id:
+        raise wire.SnapshotWireError("verified external bytes changed")
     lt = _records(local_tree, wire.TREE_HEADERS, metadata=False)
     lc = _records(local_class, wire.CLASS_HEADERS, metadata=True)
     et = _records(external.tree_bytes, wire.TREE_HEADERS, metadata=False)
