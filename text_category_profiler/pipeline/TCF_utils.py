@@ -253,6 +253,9 @@ def ClassfierOptionParser(argv=None):
         "-TopicTreeFiles", "--TopicTreeFiles", help="Comma-separated topic tree CSV filenames or explicit paths.",
         type=str, default="TopicTree.csv,TopicTree_AK4.csv")
     parser.add_argument(
+        "--PreparedTaxonomy", help=argparse.SUPPRESS,
+        type=str2bool, default=False)
+    parser.add_argument(
         "-RMBertData", "--RemoveBertDataDir", help="Move the DFPreambleCols_df_ALL to backup and Remove BertDatasetDir after all finished.",
         type=str2bool, default=False)
     parser.add_argument(
