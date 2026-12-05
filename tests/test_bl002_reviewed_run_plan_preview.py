@@ -160,6 +160,28 @@ class ReviewedRunTests(unittest.TestCase):
             with self.subTest(altered=altered.plan_id), self.assertRaises(wire.SnapshotWireError):
                 self.receipt(result, plan=altered)
 
+    def test_explicit_output_scope_bound_to_run_plan(self):
+        p = pair(t=tree(BASE_EDGE, ("Root", "Group", "", "contains", "")),
+                 c=meta(("Root", "根", "", ""), BASE_META, ("Group", "群組", "", "")))
+        args = inputs(base=p, local=p, external=p)
+        state = self.complete(args)
+        labels = b"Child\nRoot\n"
+        cfg = config(("Child", "Root"))
+        kwargs = self.model_inputs(args, state, model_labels=labels,
+            expected_model_label_sha256=wire.digest(labels), dataset_labels=labels,
+            expected_dataset_label_sha256=wire.digest(labels),
+            checkpoint_config=cfg, expected_config_sha256=wire.digest(cfg),
+            expected_outputs=labels, expected_outputs_sha256=wire.digest(labels))
+        diag = readiness.inspect_candidate_model(**kwargs, **args)
+        result = self.prepare(args, kwargs, diag["DiagnosticId"])
+        self.assertEqual(result["Status"], "REVIEWED_RUN_PLAN_PREVIEW_ONLY")
+        for stage in run.STAGES:
+            self.assertEqual(self.receipt(result, stage)["DiagnosticId"], diag["DiagnosticId"])
+        changed = b"Child\r\nRoot\r\n"
+        with self.assertRaises(wire.SnapshotWireError):
+            self.prepare(args, kwargs, diag["DiagnosticId"], expected_outputs=changed,
+                         expected_outputs_sha256=wire.digest(changed))
+
 
 if __name__ == "__main__":
     unittest.main()
