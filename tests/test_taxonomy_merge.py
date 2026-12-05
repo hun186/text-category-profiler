@@ -1,5 +1,6 @@
-"""Automatic dual-table merge; synthetic committed wire snapshots only."""
+"""Automatic dual-table merge; synthetic committed exports, real local-pair regression."""
 import unittest
+from pathlib import Path
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
 
@@ -118,6 +119,30 @@ class SmartMergeTests(unittest.TestCase):
                         {"external": object()}):
             with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
                 merge_verified_taxonomy(**dict(args, **changes))
+
+    def test_repository_local_pair_accepts_addition_preserving_all_existing_bytes(self):
+        source = Path(__file__).resolve().parents[1] / "ClassesTree" / "data"
+        local_tree = (source / "TopicTree.csv").read_bytes()
+        local_class = (source / "ClassTable.csv").read_bytes()
+        before = comments.project_tree(local_tree)
+        # Synthetic additions only. Never modify repository files or claim
+        # the synthetic fixture represents a real Auto-Collector export.
+        root = "Spacetime Singularity Of Tree"
+        label = "Bl002 Synthetic Merge Regression Node"
+        self.assertNotIn(label, {n for edge in before["active_keys"] for n in edge})
+        external_tree = tree((root, label, "", "contains", ""))
+        external_class = meta((label, "測試新增類別", "", ""))
+        result = merge(local_tree, local_class, external_tree, external_class)
+        self.assertEqual((result.added_edges, result.added_labels), (1, 1))
+        self.assertTrue(result.tree_bytes.startswith(local_tree))
+        self.assertTrue(result.class_bytes.startswith(local_class))
+        after = comments.project_tree(result.tree_bytes)
+        self.assertEqual(before["disabled"], after["disabled"])
+        self.assertEqual(before["disabled_targets"], after["disabled_targets"])
+        self.assertEqual(after["active_keys"] - before["active_keys"], {(root, label): 1})
+        self.assertEqual(before["active_keys"] - after["active_keys"], {})
+        self.assertEqual((source / "TopicTree.csv").read_bytes(), local_tree)
+        self.assertEqual((source / "ClassTable.csv").read_bytes(), local_class)
 
     def test_appending_after_missing_newline_preserves_local_content(self):
         t, c = self.t.rstrip(b"\r\n"), self.c.rstrip(b"\r\n")
