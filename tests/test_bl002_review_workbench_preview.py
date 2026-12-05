@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import bl002_review_workbench_preview as bench
+from scripts import bl002_review_demo_preview as demo
 from scripts import bl002_review_decision_preview as decision
 from scripts import bl002_review_draft_preview as draft_wire
 from scripts import bl002_snapshot_wire_preview as wire
@@ -231,6 +232,77 @@ class WorkbenchTests(unittest.TestCase):
         result = self.client.get("/_dash-layout")
         self.assertIn("僅選擇檔案不會修改決策", str(result.get_json()))
         self.assertEqual(self.app.server.config["MAX_CONTENT_LENGTH"], 8_000_000)
+
+    def setup_model_preview(self, config=None):
+        self.args = demo.demo_inputs()
+        self.packet = decision.build_decision_packet(**self.args)
+        self.app = bench.create_workbench_app(model_preview=(
+            demo.demo_model_preview() if config is None else config), **self.args)
+        self.client = self.app.server.test_client()
+        progress = multi.start_review(**self.args)
+        self.draft = {"Claims": progress["Claims"], "ClaimsId": progress["ClaimsId"]}
+
+    def test_model_preview_success_and_edit_invalidates_receipts(self):
+        self.setup_model_preview()
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "KEEP_LOCAL")
+        result = self.operate(preview=True)
+        self.assertIn("PRIMARY_METADATA_MATCH_WEIGHT_HEAD_UNVERIFIED", str(result))
+        self.assertIn("REVIEWED_RUN_PLAN_PREVIEW_ONLY", str(result))
+        self.assertIn("Plan ID", str(result))
+        for stage in ("DATASET", "CLASSIFIER", "COMBINE", "VISUALIZATION"):
+            self.assertIn(stage, str(result))
+        self.assertIn("未執行", str(result))
+        self.assertNotIn("'TreeBytes':", str(result))
+        self.assertNotIn("'LabelBytes':", str(result))
+        result = self.record(self.packet["Items"][0]["ItemId"], "REMOVE")
+        self.assertIn("尚未產生候選預覽", str(result))
+        self.assertNotIn("Plan ID", str(result))
+
+    def test_new_class_model_coverage_gap_blocks_receipts(self):
+        self.setup_model_preview()
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "TAKE_EXTERNAL")
+        result = self.operate(preview=True)
+        self.assertIn("CANDIDATE_PREVIEW_ONLY", str(result))
+        self.assertIn("PRIMARY_COVERAGE_REVIEW_REQUIRED", str(result))
+        self.assertIn("MODEL_METADATA_REVIEW_BLOCKED", str(result))
+        self.assertIn("未產生四階段版本回執", str(result))
+        self.assertIn("Demo Added", str(result))
+        self.assertNotIn("Plan ID", str(result))
+
+    def test_bad_model_pin_fails_without_receipts(self):
+        config = demo.demo_model_preview()
+        config["expected_model_label_sha256"] = "0"*64
+        self.setup_model_preview(config)
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "KEEP_LOCAL")
+        result = self.operate(preview=True)
+        self.assertIn("模型中繼資料或執行計畫驗證失敗", str(result))
+        self.assertNotIn("Plan ID", str(result))
+
+    def test_fixed_model_configuration_not_affected_by_caller_mutation(self):
+        config = demo.demo_model_preview()
+        self.setup_model_preview(config)
+        config["model_labels"] = b"changed"
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "KEEP_LOCAL")
+        self.assertIn("REVIEWED_RUN_PLAN_PREVIEW_ONLY", str(self.operate(preview=True)))
+
+    def test_no_model_configuration_keeps_existing_workbench_behavior(self):
+        for item in self.packet["Items"]:
+            self.record(item["ItemId"], "KEEP_LOCAL")
+        result = self.operate(preview=True)
+        self.assertIn("未提供固定模型中繼資料", str(result))
+        self.assertNotIn("Plan ID", str(result))
+
+    def test_model_configuration_rejects_paths_and_mutable_inputs(self):
+        for changes in ({"path": "model/config.json"},
+                        {"model_labels": bytearray(b"labels")},
+                        {"tree_order": ["primary"]}):
+            with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
+                bench.create_workbench_app(model_preview=dict(demo.demo_model_preview(), **changes),
+                                           **demo.demo_inputs())
 
 
 if __name__ == "__main__":
