@@ -145,7 +145,7 @@ class ReviewedRunTests(unittest.TestCase):
     def test_stage_rejects_wrong_run_plan_pin_and_unknown_stage(self):
         result = self.prepare()
         for changes in ({"expected_run_id": "other"}, {"expected_plan_id": "0"*64},
-                        {"expected_pin_id": "0"*64"}, {"stage": "UNKNOWN"}):
+                        {"expected_pin_id": "0"*64}, {"stage": "UNKNOWN"}):
             with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
                 self.receipt(result, **changes)
 
