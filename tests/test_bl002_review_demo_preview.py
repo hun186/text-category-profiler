@@ -167,6 +167,33 @@ class BrowserAcceptanceTests(unittest.TestCase):
         self.expect(self.field("candidate")).to_contain_text("尚未產生候選預覽")
         self.assertFalse(self.errors)
 
+    def test_browser_model_coverage_and_four_stage_receipt_preview(self):
+        self.item("TREE_ENDPOINT")
+        self.record("採用外部資料列", 1)
+        self.item("CLASS_LABEL")
+        self.record("採用外部資料列", 2)
+        self.field("preview").click()
+        diagnostics = self.field("run-diagnostics")
+        self.expect(diagnostics).to_contain_text("PRIMARY_COVERAGE_REVIEW_REQUIRED")
+        self.expect(diagnostics).to_contain_text("MODEL_METADATA_REVIEW_BLOCKED")
+        self.expect(diagnostics).not_to_contain_text("Plan ID")
+        self.item("TREE_ENDPOINT", "採用外部資料列")
+        self.record("保留主系統資料（包括不存在）", 2)
+        self.expect(diagnostics).to_have_count(0)
+        self.item("CLASS_LABEL", "採用外部資料列")
+        self.record("保留主系統資料（包括不存在）", 2)
+        self.field("preview").click()
+        self.expect(diagnostics).to_contain_text("PRIMARY_METADATA_MATCH_WEIGHT_HEAD_UNVERIFIED")
+        self.expect(diagnostics).to_contain_text("REVIEWED_RUN_PLAN_PREVIEW_ONLY")
+        self.expect(diagnostics).to_contain_text("Plan ID")
+        for stage in ("DATASET", "CLASSIFIER", "COMBINE", "VISUALIZATION"):
+            self.expect(diagnostics).to_contain_text(stage)
+        self.expect(diagnostics.get_by_text("未執行", exact=True)).to_have_count(4)
+        self.page.reload()
+        self.expect(self.field("progress")).to_contain_text("已完成 0 / 2")
+        self.expect(diagnostics).to_have_count(0)
+        self.assertFalse(self.errors)
+
 
 if __name__ == "__main__":
     unittest.main()

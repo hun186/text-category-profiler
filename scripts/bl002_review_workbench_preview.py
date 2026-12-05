@@ -8,6 +8,9 @@ storage, authentication, concurrency lock, launch or taxonomy writeback.
 import base64
 import binascii
 
+from scripts import bl002_candidate_model_preview as readiness
+from scripts import bl002_reviewed_run_plan_preview as reviewed_run
+from scripts import bl002_run_pin_preview as run
 from scripts import bl002_review_draft_preview as draft_wire
 from scripts import bl002_review_decision_preview as decision
 from scripts import bl002_review_detail_preview as detail
@@ -22,6 +25,69 @@ QUERY_LIMIT = 200
 REMOVE = "REMOVE"
 DRAFT_FILENAME = "bl002-review-draft.json"
 MAX_UPLOAD_HEADER = 128
+MODEL_KEYS = {"model_type", "model_labels", "expected_model_label_sha256",
+              "dataset_labels", "expected_dataset_label_sha256",
+              "checkpoint_config", "expected_config_sha256"}
+RUN_KEYS = {"run_id", "supplemental_trees", "tree_order"}
+
+
+def _fixed_model_preview(config):
+    """Copy a trusted, explicit immutable configuration; never accept paths."""
+    if config is None:
+        return None
+    if type(config) is not dict or set(config) != MODEL_KEYS | RUN_KEYS:
+        raise wire.SnapshotWireError("explicit model preview configuration required")
+    fixed = dict(config)
+    if (type(fixed["model_type"]) is not str
+            or type(fixed["model_labels"]) is not bytes
+            or type(fixed["dataset_labels"]) is not bytes
+            or (fixed["checkpoint_config"] is not None
+                and type(fixed["checkpoint_config"]) is not bytes)
+            or not wire.valid_id(fixed["expected_model_label_sha256"])
+            or not wire.valid_id(fixed["expected_dataset_label_sha256"])
+            or (fixed["expected_config_sha256"] is not None
+                and not wire.valid_id(fixed["expected_config_sha256"]))
+            or not run._slot(fixed["run_id"])
+            or type(fixed["supplemental_trees"]) is not tuple
+            or type(fixed["tree_order"]) is not tuple
+            or len(fixed["supplemental_trees"]) >= run.MAX_TREES
+            or len(fixed["tree_order"]) > run.MAX_TREES):
+        raise wire.SnapshotWireError("invalid fixed model preview configuration")
+    for entry in fixed["supplemental_trees"]:
+        if (type(entry) is not tuple or len(entry) != 3
+                or type(entry[0]) is not str or type(entry[1]) is not bytes
+                or not wire.valid_id(entry[2])):
+            raise wire.SnapshotWireError("invalid fixed supplementary slot")
+    if any(type(slot) is not str for slot in fixed["tree_order"]):
+        raise wire.SnapshotWireError("invalid fixed tree order")
+    return fixed
+
+
+def build_run_diagnostics(*, progress, candidate_id, config, **inputs):
+    """Compose summaries from a fresh candidate; no plan bytes cross the GUI.
+
+    Only the server-fixed configuration and recomputed diagnostic identity
+    are used. A blocked diagnosis has no stage receipts. No stage is run.
+    """
+    model_args = {key: config[key] for key in MODEL_KEYS}
+    args = dict(claims=progress["Claims"], expected_claims_id=progress["ClaimsId"],
+                expected_candidate_id=candidate_id, **model_args, **inputs)
+    diag = readiness.inspect_candidate_model(**args)
+    result = {"Diagnostic": diag, "PlanStatus": diag["Status"],
+              "PlanId": None, "PinId": None, "StageReceipts": []}
+    if diag.get("DiagnosticId") is None:
+        return result
+    prepared = reviewed_run.prepare_reviewed_run(
+        expected_diagnostic_id=diag["DiagnosticId"],
+        **{key: config[key] for key in RUN_KEYS}, **args)
+    result.update(PlanStatus=prepared["Status"], PlanId=prepared["PlanId"],
+                  PinId=prepared["PinId"])
+    if prepared["Plan"] is not None:
+        result["StageReceipts"] = [
+            reviewed_run.stage_receipt_preview(prepared["Plan"], stage=stage,
+                expected_run_id=prepared["RunId"], expected_plan_id=prepared["PlanId"],
+                expected_pin_id=prepared["PinId"]) for stage in run.STAGES]
+    return result
 
 
 def decode_draft_upload(contents):
@@ -64,8 +130,9 @@ def search_items(packet, query, status, claims):
     return found[:SEARCH_LIMIT], len(found)
 
 
-def create_workbench_app(**inputs):
-    """Build an isolated Dash app; no server is started by this factory."""
+def create_workbench_app(*, model_preview=None, **inputs):
+    """Build an isolated app with optional server-pinned model metadata."""
+    fixed_model = _fixed_model_preview(model_preview)
     packet = decision.build_decision_packet(**inputs)
     start = multi.start_review(**inputs)
     from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
@@ -89,6 +156,38 @@ def create_workbench_app(**inputs):
             raise wire.SnapshotWireError("draft digest mismatch")
         return progress
 
+    def render_run_diagnostics(result):
+        diag = result["Diagnostic"]
+        parts = [html.H4("模型中繼資料診斷及執行計畫預覽"),
+                 html.P("模型診斷狀態：" + diag["Status"]),
+                 html.P("執行計畫狀態：" + result["PlanStatus"])]
+        if diag.get("DiagnosticId"):
+            parts.append(html.P("Diagnostic ID：" + diag["DiagnosticId"]))
+        model_diag = diag.get("ModelDiagnostics")
+        if model_diag is not None:
+            parts.extend([html.P(f"模型標籤數：{model_diag['ModelLabelCount']}；"
+                                 f"資料集標籤數：{model_diag['DatasetLabelCount']}"),
+                          html.P("標籤順序：" + ("相符" if model_diag["OrderedLabelListsMatch"] else "不相符")),
+                          html.P("Checkpoint 映射：" + ({True: "相符", False: "不相符", None: "未驗證"}[model_diag["CheckpointLabelMapsMatch"]]))])
+        coverage = diag.get("EffectivePrimaryCoverage")
+        if coverage is not None:
+            parts.append(html.Table([html.Thead(html.Tr([html.Th("有效主圖譜診斷"), html.Th("數量"), html.Th("樣本")])) ,
+                html.Tbody([html.Tr([html.Td(key), html.Td(value["Count"]),
+                                    html.Td(str(value["Sample"]), style={"overflowWrap": "anywhere"})])
+                            for key, value in coverage.items() if isinstance(value, dict)])]))
+            parts.append(html.P(f"停用列數：{coverage['DisabledRows']}"))
+        if result["PlanId"] is not None:
+            parts.extend([html.P("Plan ID：" + result["PlanId"]),
+                          html.P("Pin ID：" + result["PinId"]),
+                          html.Table([html.Thead(html.Tr([html.Th("階段"), html.Th("版本回執"), html.Th("實際執行")])) ,
+                              html.Tbody([html.Tr([html.Td(receipt["Stage"]),
+                                  html.Td(receipt["PinId"], style={"overflowWrap": "anywhere"}),
+                                  html.Td("未執行")]) for receipt in result["StageReceipts"]])])])
+        else:
+            parts.append(html.P("未產生四階段版本回執。"))
+        parts.append(html.P("僅中繼資料與輸入版本預覽；未驗證模型權重、補充圖譜語意或階段實際使用，未授權推論、訓練或正式載入。"))
+        return html.Section(parts, id=cid("run-diagnostics"))
+
     def render_candidate(result):
         status = result["Status"]
         parts = [html.P("候選預覽狀態：" + status),
@@ -107,6 +206,16 @@ def create_workbench_app(**inputs):
                     html.Summary(key),
                     html.Pre(json.dumps(result[key], ensure_ascii=False, indent=2),
                              style={"whiteSpace": "pre-wrap", "overflowWrap": "anywhere"})]))
+        if value is not None and fixed_model is not None:
+            try:
+                diagnostics = build_run_diagnostics(progress=result["Progress"],
+                    candidate_id=value["VersionId"], config=fixed_model, **inputs)
+                parts.append(render_run_diagnostics(diagnostics))
+            except wire.SnapshotWireError:
+                parts.append(html.Section("模型中繼資料或執行計畫驗證失敗；未產生回執。",
+                                          id=cid("run-diagnostics")))
+        elif fixed_model is None:
+            parts.append(html.P("未提供固定模型中繼資料；不產生模型診斷或執行計畫。"))
         parts.append(html.P("僅供預覽；未核准合併、未執行正式載入。"))
         return html.Section(parts)
 
@@ -145,7 +254,8 @@ def create_workbench_app(**inputs):
         html.Div("尚未選擇項目。", id=cid("detail")),
         dcc.RadioItems(id=cid("choice"), options=[], value=None),
         html.Button("記錄或撤回本筆決策", id=cid("edit"), n_clicks=0),
-        html.Button("產生整合候選資料預覽", id=cid("preview"), n_clicks=0,
+        html.Button("產生整合候選資料及模型計畫預覽" if fixed_model is not None
+                    else "產生整合候選資料預覽", id=cid("preview"), n_clicks=0,
                     disabled=not start["CandidatePreviewEligible"]),
         html.Div("尚未產生候選預覽。", id=cid("candidate")),
         html.Div("", id=cid("message"), role="status"),
