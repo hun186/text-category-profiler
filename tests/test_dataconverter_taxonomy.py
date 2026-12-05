@@ -202,7 +202,8 @@ class TaxonomyValidationTests(unittest.TestCase):
             merged_class = meta(BASE_META, ("New", "新", "", ""))
             (source / "TopicTree.csv").write_bytes(primary)
             (source / "ClassTable.csv").write_bytes(metadata)
-            (source / "TopicTree_AK4.csv").write_bytes(b"fixed supplemental")
+            supplemental = tree(("AK4", "Extra", "", "contains", ""))
+            (source / "TopicTree_AK4.csv").write_bytes(supplemental)
             files, sid, vid = fixture(tree=merged_tree, meta=merged_class)
             verified = wire.verify_wire_pair(files, expected_snapshot_id=sid,
                                              expected_version_id=vid)
@@ -211,6 +212,7 @@ class TaxonomyValidationTests(unittest.TestCase):
             merger = ModuleType("text_category_profiler.pipeline.taxonomy_merge")
             merger.merge_verified_taxonomy = Mock(return_value=SimpleNamespace(
                 tree_bytes=merged_tree, class_bytes=merged_class))
+            merger.require_acyclic_edges = Mock()
             args = SimpleNamespace(PreparedTaxonomy=False, TaxonomyLoadMode="SmartMerge",
                 TopicTreeDir=str(source), TopicTreeFiles="TopicTree.csv,TopicTree_AK4.csv",
                 AutoCollectorSnapshotDir=str(parent / "export"),
@@ -226,7 +228,16 @@ class TaxonomyValidationTests(unittest.TestCase):
                     expected_snapshot_id=sid, expected_version_id=vid)
                 paths, class_path = prepared_taxonomy_paths(prepared.args)
                 self.assertEqual(Path(paths[0]).read_bytes(), merged_tree)
-                self.assertEqual(Path(paths[1]).read_bytes(), b"fixed supplemental")
+                self.assertEqual(Path(paths[1]).read_bytes(), supplemental)
+                merger.require_acyclic_edges.assert_called_once_with(
+                    [("Root", "Child"), ("Child", "New"), ("AK4", "Extra")])
+                # A guard failure must stop before publishing another run.
+                merger.require_acyclic_edges.side_effect = wire.SnapshotWireError("cyclic effective taxonomy graph")
+                (source / "TopicTree_AK4.csv").write_bytes(tree(("New", "Root", "", "related", "")))
+                with self.assertRaisesRegex(wire.SnapshotWireError, "cyclic effective taxonomy graph"):
+                    prepare_startup_taxonomy(plan, run_parent=runs)
+                merger.require_acyclic_edges.assert_called_with(
+                    [("Root", "Child"), ("Child", "New"), ("New", "Root")])
                 self.assertEqual(Path(class_path).read_bytes(), merged_class)
                 self.assertEqual((source / "TopicTree.csv").read_bytes(), primary)
                 with self.assertRaisesRegex(ValueError, "internal handoff"):
