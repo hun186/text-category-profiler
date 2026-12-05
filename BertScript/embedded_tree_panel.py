@@ -137,14 +137,15 @@ def build_tree_panel():
 
 
 def render_action(action, *, root, depth, max_nodes, confirmed,
-                  selected_node, previous_elements):
+                  selected_node, previous_elements, graph=None, metadata=None):
     """Pure callback decision policy; no work for denied/clear actions."""
+    source = {} if graph is None else {"graph": graph, "metadata": metadata}
     if action == "btn_JaalViewerClear":
         return [], SUBGRAPH_LAYOUT, BASE_STYLESHEET, "已清空畫布。", False
     if action == "btn_JaalViewerFull":
         if "yes" not in (confirmed or []):
             return no_update, no_update, no_update, "請先勾選全圖資源確認。", no_update
-        report = draw_graph(full=True)
+        report = draw_graph(full=True, **source)
     elif action == "btn_JaalViewerExpand":
         node = (selected_node or {}).get("id")
         existing = [x["data"]["id"] for x in (previous_elements or [])
@@ -152,9 +153,9 @@ def render_action(action, *, root, depth, max_nodes, confirmed,
         if not node or node not in existing:
             return no_update, no_update, no_update, "請先在圖上點選一個節點。", no_update
         report = draw_graph(root=node, depth=depth, max_nodes=max_nodes,
-                            existing_nodes=existing)
+                            existing_nodes=existing, **source)
     elif action == "btn_JaalViewer":
-        report = draw_graph(root=root, depth=depth, max_nodes=max_nodes)
+        report = draw_graph(root=root, depth=depth, max_nodes=max_nodes, **source)
     else:
         return no_update, no_update, no_update, no_update, no_update
 
@@ -197,7 +198,9 @@ def register_tree_callbacks(app):
         try:
             return render_action(ctx.triggered_id, root=root, depth=depth,
                                  max_nodes=max_nodes, confirmed=confirmation,
-                                 selected_node=node, previous_elements=old_elements)
+                                 selected_node=node, previous_elements=old_elements,
+                                 graph=app.server.config.get("TCF_PREPARED_GRAPH"),
+                                 metadata=app.server.config.get("TCF_PREPARED_METADATA"))
         except (ValueError, OSError, csv.Error) as exc:
             return no_update, no_update, no_update, f"未繪製：{exc}", no_update
 
