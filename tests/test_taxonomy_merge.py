@@ -120,6 +120,44 @@ class SmartMergeTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
                 merge_verified_taxonomy(**dict(args, **changes))
 
+    def test_combination_of_two_acyclic_graphs_can_create_cycle(self):
+        t = tree(("Root", "Alpha", "", "contains", ""),
+                 ("Alpha", "Beta", "", "contains", ""))
+        c = meta(("Alpha", "甲", "", ""), ("Beta", "乙", "", ""))
+        for relation in ("contains", "related"):
+            with self.subTest(relation=relation), self.assertRaisesRegex(
+                    wire.SnapshotWireError, "cyclic effective taxonomy graph"):
+                merge(t, c, tree(("Beta", "Alpha", "", relation, "")), c)
+
+    def test_disconnected_cycle_and_self_loop_rejected(self):
+        c = meta(BASE_META, ("Alpha", "甲", "", ""), ("Beta", "乙", "", ""))
+        for edges in (
+            (("Alpha", "Beta", "", "contains", ""), ("Beta", "Alpha", "", "contains", "")),
+            (("Alpha", "Alpha", "", "contains", ""),),
+        ):
+            with self.subTest(edges=edges), self.assertRaisesRegex(
+                    wire.SnapshotWireError, "cyclic effective taxonomy graph"):
+                merge(self.t, self.c, tree(*edges), c)
+
+    def test_disabled_cycle_edge_does_not_activate(self):
+        result = merge(self.t, self.c,
+                       tree(("#Child", "Root", "", "contains", ""),), self.c)
+        self.assertEqual(result.tree_bytes, self.t)
+        self.assertEqual(result.skipped_external_disabled, 1)
+
+    def test_diamond_multiple_parent_graph_remains_valid(self):
+        t = tree(BASE_EDGE, ("Root", "Other", "", "contains", ""))
+        c = meta(BASE_META, ("Other", "其他", "", ""), ("Leaf", "葉", "", ""))
+        result = merge(t, c,
+                       tree(("Child", "Leaf", "", "contains", ""),
+                            ("Other", "Leaf", "", "contains", "")), c)
+        self.assertEqual(result.added_edges, 2)
+
+    def test_cycle_already_in_local_graph_fails_closed_without_rewrite(self):
+        t = tree(BASE_EDGE, ("Child", "Root", "", "contains", ""))
+        with self.assertRaisesRegex(wire.SnapshotWireError, "cyclic effective taxonomy graph"):
+            merge(t, self.c, tree(BASE_EDGE), self.c)
+
     def test_repository_local_pair_accepts_addition_preserving_all_existing_bytes(self):
         source = Path(__file__).resolve().parents[1] / "ClassesTree" / "data"
         local_tree = (source / "TopicTree.csv").read_bytes()
