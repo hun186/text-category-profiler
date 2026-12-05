@@ -160,7 +160,7 @@ class BrowserAcceptanceTests(unittest.TestCase):
         self.expect(self.field("candidate")).to_contain_text("CANDIDATE_PREVIEW_ONLY")
         self.field("upload").locator("input[type=file]").set_input_files(
             {"name": "invalid.json", "mimeType": "application/json", "buffer": b"{}"})
-        self.expect(self.field("upload-status")).to_contain_text("已選擇草稿")
+        self.expect(self.field("upload-status")).to_contain_text("2 bytes")
         self.field("restore").click()
         self.expect(self.field("message")).to_contain_text("草稿匯入驗證失敗")
         self.expect(self.field("progress")).to_contain_text("已完成 2 / 2")
