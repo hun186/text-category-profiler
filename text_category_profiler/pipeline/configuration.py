@@ -259,7 +259,9 @@ def prepare_startup_taxonomy(plan, *, run_parent=None):
         raise ValueError("SMART_MERGE_REQUIRES_EXPLICIT_SNAPSHOT_AND_TRUSTED_PINS")
     try:
         from scripts.bl002_snapshot_directory_preview import read_snapshot_preview
-        from text_category_profiler.pipeline.taxonomy_merge import merge_verified_taxonomy
+        from text_category_profiler.pipeline.taxonomy_merge import (
+            merge_verified_taxonomy, require_acyclic_edges,
+        )
     except ModuleNotFoundError as exc:
         raise RuntimeError("SMART_MERGE_DEPENDENCIES_NOT_INSTALLED") from exc
 
@@ -282,6 +284,16 @@ def prepare_startup_taxonomy(plan, *, run_parent=None):
     merged = merge_verified_taxonomy(local_tree=local_tree, local_class=local_class,
                                     external=external, expected_snapshot_id=snapshot_id,
                                     expected_version_id=version_id)
+    # Stage 1 and Stage 4 consume the primary AND all selected supplements.
+    # The existing legacy loader treats every effective endpoint as an edge.
+    # Check their union, not just each file in isolation, before publication.
+    from scripts.bl002_legacy_tree_parser_preview import _legacy_edges
+    effective_edges = _legacy_edges(merged.tree_bytes, False)
+    for raw in supplementary.values():
+        effective_edges.extend(_legacy_edges(raw, False))
+        if len(effective_edges) > wire.MAX_ROWS:
+            raise wire.SnapshotWireError("effective taxonomy edge budget exceeded")
+    require_acyclic_edges(effective_edges)
     return publish_prepared_taxonomy(plan, tree_bytes=merged.tree_bytes,
         class_bytes=merged.class_bytes, supplementary=supplementary,
         run_parent=Path(tempfile.gettempdir()).resolve() if run_parent is None else run_parent)
