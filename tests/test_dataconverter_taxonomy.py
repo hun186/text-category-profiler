@@ -10,7 +10,9 @@ from DatasetConverter.taxonomy import load_taxonomy
 from DatasetConverter.taxonomy import taxonomy_config_from_namespace
 from DatasetConverter.taxonomy import validate_taxonomy
 from BertScript.class_table_metadata import load_class_table
-from text_category_profiler.pipeline.configuration import (prepared_taxonomy_paths, load_prepared_taxonomy)
+from text_category_profiler.pipeline.configuration import (prepared_taxonomy_paths, load_prepared_taxonomy,
+    publish_prepared_taxonomy, PipelinePlan)
+from tests.test_bl002_pair_difference_preview import tree, meta, BASE_EDGE, BASE_META
 
 
 class TaxonomyValidationTests(unittest.TestCase):
@@ -168,6 +170,52 @@ class TaxonomyValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepared_taxonomy_paths(SimpleNamespace(PreparedTaxonomy=True,
                     TopicTreeDir="relative", TopicTreeFiles="TopicTree.csv"))
+
+    def test_startup_publication_retains_unique_complete_pair_and_order(self):
+        with TemporaryDirectory() as directory:
+            parent = Path(directory, "run data 中文 & spaces")
+            parent.mkdir()
+            args = SimpleNamespace(PreparedTaxonomy=False, TopicTreeDir="original",
+                TopicTreeFiles="TopicTree_AK4.csv,TopicTree.csv")
+            plan = PipelinePlan(args, (), (), "test", False, False)
+            primary, metadata = tree(BASE_EDGE), meta(BASE_META)
+            supplement = {"TopicTree_AK4.csv": b"supplement unchanged"}
+            options = dict(tree_bytes=primary, class_bytes=metadata,
+                           supplementary=supplement, run_parent=parent)
+            first = publish_prepared_taxonomy(plan, **options)
+            second = publish_prepared_taxonomy(plan, **options)
+            self.assertFalse(plan.args.PreparedTaxonomy)
+            self.assertEqual(plan.args.TopicTreeDir, "original")
+            self.assertTrue(first.args.PreparedTaxonomy)
+            self.assertNotEqual(first.args.TopicTreeDir, second.args.TopicTreeDir)
+            files, class_file = prepared_taxonomy_paths(first.args)
+            self.assertEqual(tuple(Path(p).name for p in files),
+                             ("TopicTree_AK4.csv", "TopicTree.csv"))
+            self.assertEqual(Path(files[0]).read_bytes(), supplement["TopicTree_AK4.csv"])
+            self.assertEqual(Path(files[1]).read_bytes(), primary)
+            self.assertEqual(Path(class_file).read_bytes(), metadata)
+            supplement["TopicTree_AK4.csv"] = b"next run"
+            self.assertEqual(Path(files[0]).read_bytes(), b"supplement unchanged")
+            with self.assertRaisesRegex(ValueError, "ALREADY_FIXED"):
+                publish_prepared_taxonomy(first, **options)
+
+    def test_startup_publication_rejects_incomplete_or_unsafe_input_before_creating_run(self):
+        with TemporaryDirectory() as directory:
+            args = SimpleNamespace(PreparedTaxonomy=False, TopicTreeDir="original",
+                TopicTreeFiles="TopicTree.csv,TopicTree_AK4.csv")
+            plan = PipelinePlan(args, (), (), "test", False, False)
+            options = dict(tree_bytes=tree(BASE_EDGE), class_bytes=meta(BASE_META),
+                supplementary={"TopicTree_AK4.csv": b"valid"}, run_parent=directory)
+            for changes in ({"supplementary": {}},
+                            {"supplementary": {"TopicTree_AK4.csv": b"valid", "../bad.csv": b"bad"}},
+                            {"tree_bytes": b"malformed"}, {"class_bytes": bytearray(b"mutable")}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    publish_prepared_taxonomy(plan, **dict(options, **changes))
+                self.assertEqual(list(Path(directory).iterdir()), [])
+            args.TopicTreeFiles = "TopicTree.csv,NUL.csv"
+            with self.assertRaises(ValueError):
+                publish_prepared_taxonomy(plan, **dict(options, supplementary={"NUL.csv": b"bad"}))
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_actual_stage4_and_report_export_call_prepared_loader(self):
         # Check actual consumer functions, not a new simulated stage pipeline.
