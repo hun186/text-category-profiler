@@ -205,9 +205,10 @@ from BertScript.Test_result_Vis_utils import BinMissionVerifier
 #from Test_result_Vis_utils import VisDfToRowTagsList
 #from Test_result_Vis_utils import BuildClassesPivotTable
 from BertScript.class_table_metadata import load_class_table
-from text_category_profiler.pipeline.configuration import load_prepared_taxonomy
+from text_category_profiler.pipeline.configuration import (load_prepared_taxonomy, prepared_taxonomy_paths)
+from ClassesTree.Visualization.embedded_tree import graph_from_edges
 from BertScript.embedded_tree_panel import build_tree_panel, register_tree_callbacks
-from BertScript.jaal_original_panel import build_original_jaal_panel, register_original_jaal
+from BertScript.jaal_original_panel import build_original_jaal_panel, register_original_jaal, router as original_jaal_router
 
 DEFAULT_CLASS_TABLE = ClassTable = load_class_table()
 from BertScript.VisParameters import SimilarPiecesExemptMethod
@@ -3366,6 +3367,11 @@ def _run_visualization_application(running_workspace, plan):
     else:
         tpcTree, ClassTable = prepared
         TreeBaseFNList = [name.strip() for name in args.TopicTreeFiles.split(",")]
+        graph = graph_from_edges(tpcTree)
+        tree_files, class_path = prepared_taxonomy_paths(args)
+        original_jaal_router.configure_prepared(graph, tree_files, class_path)
+        app.server.config["TCF_PREPARED_GRAPH"] = graph
+        app.server.config["TCF_PREPARED_METADATA"] = ClassTable
     InfoScoreTable = BuildInfoScoreTable(
             tpcTree = tpcTree,OnlyLettersDigitsLabels=False,
             OutputPath = BertDatasetSubDir)
