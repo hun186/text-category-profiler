@@ -37,6 +37,8 @@ on:
       - "tests/test_bl002_review_workbench_preview.py"
       - "scripts/bl002_review_demo_preview.py"
       - "tests/test_bl002_review_demo_preview.py"
+      - "scripts/bl002_review_draft_preview.py"
+      - "tests/test_bl002_review_draft_preview.py"
       - "run-bl002-review-demo.bat"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
@@ -82,6 +84,8 @@ on:
       - "tests/test_bl002_review_workbench_preview.py"
       - "scripts/bl002_review_demo_preview.py"
       - "tests/test_bl002_review_demo_preview.py"
+      - "scripts/bl002_review_draft_preview.py"
+      - "tests/test_bl002_review_draft_preview.py"
       - "run-bl002-review-demo.bat"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
@@ -108,7 +112,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m unittest -v tests.test_bl002_pair_difference_preview tests.test_bl002_three_way_difference_preview tests.test_bl002_reconciliation_review_preview tests.test_bl002_review_decision_preview tests.test_bl002_memory_candidate_preview tests.test_bl002_model_index_preview tests.test_bl002_run_pin_preview tests.test_bl002_legacy_tree_parser_preview tests.test_bl002_comment_state_preview tests.test_bl002_review_view_preview tests.test_bl002_review_detail_preview tests.test_bl002_multi_claim_preview
+      - run: python -m unittest -v tests.test_bl002_pair_difference_preview tests.test_bl002_three_way_difference_preview tests.test_bl002_reconciliation_review_preview tests.test_bl002_review_decision_preview tests.test_bl002_memory_candidate_preview tests.test_bl002_model_index_preview tests.test_bl002_run_pin_preview tests.test_bl002_legacy_tree_parser_preview tests.test_bl002_comment_state_preview tests.test_bl002_review_view_preview tests.test_bl002_review_detail_preview tests.test_bl002_multi_claim_preview tests.test_bl002_review_draft_preview
 
   legacy-python-314:
     strategy:
@@ -124,7 +128,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: python -W error::DeprecationWarning -m unittest -v tests.test_bl002_legacy_tree_parser_preview tests.test_bl002_comment_state_preview tests.test_bl002_review_view_preview tests.test_bl002_review_detail_preview tests.test_bl002_multi_claim_preview
+      - run: python -W error::DeprecationWarning -m unittest -v tests.test_bl002_legacy_tree_parser_preview tests.test_bl002_comment_state_preview tests.test_bl002_review_view_preview tests.test_bl002_review_detail_preview tests.test_bl002_multi_claim_preview tests.test_bl002_review_draft_preview
 
   review-panel:
     strategy:
