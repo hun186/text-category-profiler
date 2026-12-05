@@ -129,6 +129,7 @@ def create_workbench_app(**inputs):
             dcc.Upload(id=cid("upload"), children=html.Button("選擇草稿 JSON"),
                        multiple=False, max_size=draft_wire.MAX_DRAFT_BYTES,
                        accept=".json,application/json"),
+            html.Div("尚未選擇草稿。", id=cid("upload-status"), role="status"),
             html.P("僅選擇檔案不會修改決策；確認匯入將取代本頁草稿。"),
             html.Button("驗證匯入並取代本頁草稿", id=cid("restore"), n_clicks=0),
         ]),
@@ -168,15 +169,27 @@ def create_workbench_app(**inputs):
         if item_id is None:
             return "尚未選擇項目。", [], None
         try:
-            validated(data)
+            progress = validated(data)
+            prefix = item_id + ":" + progress["ClaimsId"] + ":" if wire.valid_id(item_id) else ""
             model = detail.inspect_review_item(packet_id=packet["PacketId"],
                                                item_id=item_id, **inputs)
             return item_gui.build_detail_component(model), [
-                {"label": item_gui.ACTION_LABELS[action], "value": item_id + ":" + action}
+                {"label": item_gui.ACTION_LABELS[action], "value": prefix + action}
                 for action in model["AllowedActions"]] + [
-                {"label": "撤回已記錄決策", "value": item_id + ":" + REMOVE}], None
+                {"label": "撤回已記錄決策", "value": prefix + REMOVE}], None
         except wire.SnapshotWireError:
             return "項目驗證失敗。", [], None
+
+    @app.callback(Output(cid("upload-status"), "children"),
+                  Input(cid("upload"), "contents"))
+    def upload_status(contents):
+        if contents is None:
+            return "尚未選擇草稿。"
+        try:
+            decode_draft_upload(contents)
+        except wire.SnapshotWireError:
+            return "草稿檔案格式或大小不符。"
+        return "已選擇草稿；尚未匯入或修改任何決策。"
 
     @app.callback(Output(cid("download"), "data"), Output(cid("export-message"), "children"),
                   Input(cid("export"), "n_clicks"), State(cid("draft"), "data"),
@@ -220,11 +233,12 @@ def create_workbench_app(**inputs):
                 return store(updated), progress_text(updated), not updated["CandidatePreviewEligible"], cleared, "草稿已恢復；候選資料須重新驗證。"
             if (trigger == cid("edit") and set(ctx.triggered_prop_ids) == {cid("edit") + ".n_clicks"}
                     and type(edit_count) is int and edit_count > 0):
-                if (not wire.valid_id(item_id) or type(action) is not str
-                        or not action.startswith(item_id + ":")
-                        or action[len(item_id)+1:] not in (*decision.ACTIONS, REMOVE)):
-                    raise wire.SnapshotWireError("explicit item-bound choice required")
-                action = action[len(item_id)+1:]
+                prefix = item_id + ":" + progress["ClaimsId"] + ":" if wire.valid_id(item_id) else ""
+                if (not prefix or type(action) is not str
+                        or not action.startswith(prefix)
+                        or action[len(prefix):] not in (*decision.ACTIONS, REMOVE)):
+                    raise wire.SnapshotWireError("explicit item and draft-bound choice required")
+                action = action[len(prefix):]
                 updated = multi.edit_claim(claims=progress["Claims"],
                     expected_claims_id=progress["ClaimsId"], item_id=item_id,
                     action=None if action == REMOVE else action, **inputs)
