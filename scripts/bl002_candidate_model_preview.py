@@ -22,6 +22,7 @@ def inspect_candidate_model(*, claims, expected_claims_id, expected_candidate_id
                             model_type, model_labels, expected_model_label_sha256,
                             dataset_labels, expected_dataset_label_sha256,
                             checkpoint_config=None, expected_config_sha256=None,
+                            expected_outputs=None, expected_outputs_sha256=None,
                             **inputs):
     """Rebuild reviewed candidate and bind diagnostic to exact metadata bytes.
 
@@ -29,6 +30,15 @@ def inspect_candidate_model(*, claims, expected_claims_id, expected_candidate_id
     No implicit fallback to local data, automatic label index extension or
     inference readiness claim. Returns summaries only, never source bytes.
     """
+    # Optional explicit direct-taxonomy output scope, not inferred from
+    # graph topology. Caller must independently establish intended scope
+    # (e.g. actual converted train OutLabel export); no DB is read here.
+    output_scope = None
+    if expected_outputs is not None or expected_outputs_sha256 is not None:
+        _verify_blob(expected_outputs, expected_outputs_sha256, model.MAX_LABEL_BYTES)
+        output_scope = model._labels(expected_outputs)
+        if len(output_scope) < 2 or output_scope != tuple(sorted(output_scope)):
+            raise wire.SnapshotWireError("expected output labels must be sorted distinct training labels")
     progress = multi.review_progress(claims=claims, **inputs)
     if (not wire.valid_id(expected_claims_id)
             or expected_claims_id != progress["ClaimsId"]
@@ -37,7 +47,7 @@ def inspect_candidate_model(*, claims, expected_claims_id, expected_candidate_id
     common = {"SchemaVersion": 1, "PacketId": progress["PacketId"],
               "ClaimsId": progress["ClaimsId"], "PairVersionIds": progress["PairVersionIds"],
               "CandidateVersionId": None, "ModelDiagnostics": None,
-              "EffectivePrimaryCoverage": None, "InferenceAuthorized": False,
+              "EffectivePrimaryCoverage": None, "ExplicitOutputScope": None, "InferenceAuthorized": False,
               "TrainingAuthorized": False, "WeightHeadVerified": False,
               "SupplementaryTreesVerified": False, "RuntimeActivated": False,
               "ReviewerAuthenticated": False, "MergeAuthorized": False,
@@ -77,16 +87,48 @@ def inspect_candidate_model(*, claims, expected_claims_id, expected_candidate_id
                 "DisabledRows": len(projection["disabled"]),
                 "EffectiveEndpointSequenceMatchesLegacy": True,
                 "FullGraphVerified": False}
-    status = ("MODEL_INDEX_MISMATCH" if diagnostic["Status"] == "INDEX_MISMATCH"
-              else "PRIMARY_COVERAGE_REVIEW_REQUIRED"
-              if any(isinstance(v, dict) and v["Count"] for v in coverage.values())
+    scope = None
+    if output_scope is None:
+        coverage_gap = any(isinstance(v, dict) and v["Count"] for v in coverage.values())
+    else:
+        outputs = set(output_scope)
+        parents = {parent for parent, _ in projection["active_keys"]}
+        children = {child for _, child in projection["active_keys"]}
+        non_outputs = nodes - outputs
+        scope = {"Policy": "EXPLICIT_DIRECT_TAXONOMY_OUTPUTS",
+                 "ExpectedOutputsSha256": expected_outputs_sha256,
+                 "ExpectedOutputCount": len(output_scope),
+                 "OutputOrderMatchesModel": output_scope == model._labels(model_labels),
+                 "OutputOrderMatchesDataset": output_scope == model._labels(dataset_labels),
+                 "ExpectedOutputsMissingModel": diff._summary(outputs - trained),
+                 "UnexpectedModelOutputs": diff._summary(trained - outputs),
+                 "ExpectedOutputsMissingActivePrimaryTree": diff._summary(outputs - nodes),
+                 "ExpectedOutputsMissingPrimaryMetadata": diff._summary(outputs - metadata),
+                 "NonOutputParentNodes": diff._summary(non_outputs & parents),
+                 "NonOutputLeafNodes": diff._summary(non_outputs & (children - parents)),
+                 "OutputParentNodes": diff._summary(outputs & parents),
+                 "MetadataOutsideExpectedOutputs": diff._summary(metadata - outputs),
+                 "TrainingRowsVerified": False, "OutputScopeAuthenticated": False,
+                 "LabelConversionModeVerified": False}
+        # Non-output taxonomy nodes are informational, not missing indices.
+        # Required outputs still need primary graph and exact metadata.
+        coverage_gap = bool(scope["ExpectedOutputsMissingActivePrimaryTree"]["Count"]
+                            or scope["ExpectedOutputsMissingPrimaryMetadata"]["Count"])
+    scope_mismatch = scope is not None and not (
+        scope["OutputOrderMatchesModel"] and scope["OutputOrderMatchesDataset"])
+    status = ("MODEL_INDEX_MISMATCH" if diagnostic["Status"] == "INDEX_MISMATCH" or scope_mismatch
+              else "PRIMARY_COVERAGE_REVIEW_REQUIRED" if coverage_gap
               else "PRIMARY_METADATA_MATCH_WEIGHT_HEAD_UNVERIFIED")
-    identity = wire.digest(wire.canonical({
+    identity_body = {
         "SchemaVersion": 1, "ClaimsId": progress["ClaimsId"],
         "CandidateVersionId": expected_candidate_id, "ModelType": model_type,
         "ModelLabelListSha256": expected_model_label_sha256,
         "DatasetLabelListSha256": expected_dataset_label_sha256,
-        "CheckpointConfigSha256": expected_config_sha256}))
+        "CheckpointConfigSha256": expected_config_sha256}
+    if scope is not None:
+        identity_body["ExpectedOutputScopeSha256"] = expected_outputs_sha256
+    identity = wire.digest(wire.canonical(identity_body))
     return {**common, "Status": status, "DiagnosticId": identity,
             "CandidateVersionId": expected_candidate_id,
-            "ModelDiagnostics": diagnostic, "EffectivePrimaryCoverage": coverage}
+            "ModelDiagnostics": diagnostic, "EffectivePrimaryCoverage": coverage,
+            "ExplicitOutputScope": scope}
