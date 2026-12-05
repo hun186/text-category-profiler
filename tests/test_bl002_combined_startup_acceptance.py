@@ -89,6 +89,57 @@ class CombinedStartupAcceptance(unittest.TestCase):
         self.assertNotIn(self.first, next_table)
         self.assertEqual({p:p.read_bytes() for p in before}, before)
 
+    def test_actual_root_prepares_once_before_four_stage_dispatch(self):
+        from tests.test_tcf_main_characterization import load_main, default_args
+        initial = self.export_pair(self.first)
+        args = default_args(**vars(initial.args),
+                            _dataset_dir=str(self.parent),
+                            _output_dir=str(self.parent))
+        plan = PipelinePlan(args, (), (), "test", False, False)
+        trace = []
+        module = load_main(args=args, trace=trace)
+        module.planArguments = lambda argv: plan
+        module.sanitize_windows_dot_path = lambda: 0
+        module.preflight_windows_dll_path = lambda: None
+        module.BackupAndClean = lambda args: None
+        prepared = []
+        activated = []
+
+        def prepare(actual_plan):
+            self.assertIs(actual_plan, plan)
+            result = prepare_startup_taxonomy(actual_plan, run_parent=self.runs)
+            prepared.append(result)
+            return result
+
+        def activate(actual_plan):
+            self.assertEqual(prepared, [actual_plan])
+            graph, table = self.consume(actual_plan)
+            self.assertIn([self.root, self.first], graph)
+            self.assertIn(self.first, table)
+            activated.append(actual_plan)
+            return actual_plan.args
+
+        # Real root orchestration and real preparation, with heavyweight
+        # child processes intercepted by the existing characterization fixture.
+        module.prepare_startup_taxonomy = prepare
+        module.activateArguments = activate
+        self.assertEqual(module.main([]), 0)
+        self.assertEqual(len(prepared), 1)
+        self.assertEqual(activated, prepared)
+        self.assertEqual(len(list(self.runs.iterdir())), 1)
+        commands = [entry for entry in trace if entry[0] == "command"]
+        self.assertEqual(len(commands), 4)
+        for command, script in zip(commands, ("DataConverter.py", "RunClassfier.py",
+                                              "CombineTestResult.py", "Test_result_Vis.py")):
+            _, argv, shell, check = command
+            self.assertTrue(argv[1].endswith(script))
+            self.assertFalse(shell)
+            self.assertFalse(check)
+            self.assertIn("--TopicTreeDir=" + prepared[0].args.TopicTreeDir, argv)
+            self.assertIn("--PreparedTaxonomy=True", argv)
+            self.assertFalse(any(x.startswith("--AutoCollector") for x in argv))
+        self.assertFalse(args.PreparedTaxonomy)
+
     def test_cross_tree_cycle_stops_before_publication(self):
         # Each selected input is acyclic alone, but the primary and supplemental
         # tree plus new external edge form a cycle in the real runtime graph.
