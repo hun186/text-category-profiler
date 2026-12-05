@@ -36,6 +36,12 @@ def parse_trv_port(value):
     return port
 
 
+ROOT_ONLY_TAXONOMY_OPTIONS = frozenset({
+    "TaxonomyLoadMode", "AutoCollectorSnapshotDir",
+    "AutoCollectorSnapshotId", "AutoCollectorVersionId",
+})
+
+
 BASE_FINAL_OUTPUT_PATTERNS = (
     "^DFPreambleCols_df_ALL.*",
     "dataset_total_with_filename_FixedTest.sql3",
@@ -214,6 +220,71 @@ def prepared_taxonomy_paths(args):
         raise ValueError("PREPARED_TAXONOMY_INVALID_TREE_NAMES")
     return (tuple(os.path.join(directory, name) for name in names),
             os.path.join(directory, "ClassTable.csv"))
+
+
+def _read_local_taxonomy_file(path, limit):
+    """Read a bounded, explicitly selected trusted local source file."""
+    if _is_link_or_reparse(path) or not path.is_file():
+        raise ValueError("LOCAL_TAXONOMY_NOT_REGULAR_FILE")
+    with path.open("rb") as handle:
+        raw = handle.read(limit + 1)
+    if not 1 <= len(raw) <= limit:
+        raise ValueError("LOCAL_TAXONOMY_INVALID_SIZE")
+    return raw
+
+
+def prepare_startup_taxonomy(plan, *, run_parent=None):
+    """Resolve the optional Smart Merge exactly once before stage activation.
+
+    Both external acquisition and merge implementations must be present in
+    the reviewed release. No alternate external reader, missing-input
+    fallback, or per-stage synchronization is permitted.
+    """
+    args = plan.args
+    if getattr(args, "PreparedTaxonomy", False):
+        raise ValueError("PreparedTaxonomy is an internal handoff")
+    mode = getattr(args, "TaxonomyLoadMode", "LocalOnly")
+    settings = tuple(getattr(args, name, "") for name in
+        ("AutoCollectorSnapshotDir", "AutoCollectorSnapshotId", "AutoCollectorVersionId"))
+    if mode == "LocalOnly":
+        if any(settings):
+            raise ValueError("AUTO_COLLECTOR_SETTINGS_REQUIRE_SMART_MERGE")
+        return plan
+    if mode != "SmartMerge":
+        raise ValueError("INVALID_TAXONOMY_LOAD_MODE")
+
+    from scripts import bl002_snapshot_wire_preview as wire
+    directory, snapshot_id, version_id = settings
+    if not directory or not wire.valid_id(snapshot_id) or not wire.valid_id(version_id):
+        raise ValueError("SMART_MERGE_REQUIRES_EXPLICIT_SNAPSHOT_AND_TRUSTED_PINS")
+    try:
+        from scripts.bl002_snapshot_directory_preview import read_snapshot_preview
+        from text_category_profiler.pipeline.taxonomy_merge import merge_verified_taxonomy
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("SMART_MERGE_DEPENDENCIES_NOT_INSTALLED") from exc
+
+    # Local directory is selected by the operator, or uses the authoritative
+    # repository data location. Never consult legacy CWD shadow files.
+    local_dir = (Path(args.TopicTreeDir).absolute() if args.TopicTreeDir else
+                 Path(__file__).resolve().parents[2] / "ClassesTree" / "data")
+    local_args = copy.deepcopy(args)
+    local_args.PreparedTaxonomy = True
+    local_args.TopicTreeDir = str(local_dir)
+    tree_paths, class_path = prepared_taxonomy_paths(local_args)
+    if len(tree_paths) > 16:
+        raise ValueError("SMART_MERGE_TOO_MANY_TREES")
+    local_tree = _read_local_taxonomy_file(local_dir / "TopicTree.csv", wire.MAX_CSV_BYTES)
+    local_class = _read_local_taxonomy_file(Path(class_path), wire.MAX_CSV_BYTES)
+    supplementary = {Path(path).name: _read_local_taxonomy_file(Path(path), wire.MAX_CSV_BYTES)
+                     for path in tree_paths if Path(path).name != "TopicTree.csv"}
+    external = read_snapshot_preview(directory, expected_snapshot_id=snapshot_id,
+                                     expected_version_id=version_id)
+    merged = merge_verified_taxonomy(local_tree=local_tree, local_class=local_class,
+                                    external=external, expected_snapshot_id=snapshot_id,
+                                    expected_version_id=version_id)
+    return publish_prepared_taxonomy(plan, tree_bytes=merged.tree_bytes,
+        class_bytes=merged.class_bytes, supplementary=supplementary,
+        run_parent=Path(tempfile.gettempdir()).resolve() if run_parent is None else run_parent)
 
 
 def publish_prepared_taxonomy(plan, *, tree_bytes, class_bytes,
