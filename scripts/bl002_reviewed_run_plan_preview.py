@@ -38,6 +38,7 @@ def prepare_reviewed_run(*, run_id, claims, expected_claims_id,
                          model_type, model_labels, expected_model_label_sha256,
                          dataset_labels, expected_dataset_label_sha256,
                          checkpoint_config=None, expected_config_sha256=None,
+                         expected_outputs=None, expected_outputs_sha256=None,
                          supplemental_trees=(), tree_order=("primary",), **inputs):
     """Recheck reviewed bytes and metadata; create an internal stage pin.
 
@@ -54,6 +55,7 @@ def prepare_reviewed_run(*, run_id, claims, expected_claims_id,
         model_labels=model_labels, expected_model_label_sha256=expected_model_label_sha256,
         dataset_labels=dataset_labels, expected_dataset_label_sha256=expected_dataset_label_sha256,
         checkpoint_config=checkpoint_config, expected_config_sha256=expected_config_sha256,
+        expected_outputs=expected_outputs, expected_outputs_sha256=expected_outputs_sha256,
         **inputs)
     common = {"SchemaVersion": 1, "RunId": run_id,
               "ClaimsId": expected_claims_id, "CandidateVersionId": diagnostic["CandidateVersionId"],
