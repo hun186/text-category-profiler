@@ -103,8 +103,7 @@ def register_original_jaal(app):
     def search_jaal_roots(query, selected):
         # Read the authoritative taxonomy only for the options callback;
         # this does NOT construct the expensive embedded Jaal graph.
-        from ClassesTree.Visualization.embedded_tree import load_graph
-        _edges, all_nodes, _adjacency = load_graph()
+        all_nodes = router.root_nodes()
         return root_search_options(query, selected, all_nodes)
 
     @app.callback(
