@@ -25,6 +25,8 @@ on:
       - "tests/test_bl002_review_view_preview.py"
       - "scripts/bl002_review_panel_preview.py"
       - "tests/test_bl002_review_panel_preview.py"
+      - "scripts/bl002_review_app_preview.py"
+      - "tests/test_bl002_review_app_preview.py"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
       - "text_category_profiler/core/utilities.py"
@@ -57,6 +59,8 @@ on:
       - "tests/test_bl002_review_view_preview.py"
       - "scripts/bl002_review_panel_preview.py"
       - "tests/test_bl002_review_panel_preview.py"
+      - "scripts/bl002_review_app_preview.py"
+      - "tests/test_bl002_review_app_preview.py"
       - "ClassesTree/ClassesTree_utils.py"
       - "ClassesTree/Label_utils.py"
       - "text_category_profiler/core/utilities.py"
@@ -116,4 +120,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install dash
       - run: python -c "import dash; print(dash.__version__)"
-      - run: python -m unittest -v tests.test_bl002_review_panel_preview
+      - run: python -m unittest -v tests.test_bl002_review_panel_preview tests.test_bl002_review_app_preview
