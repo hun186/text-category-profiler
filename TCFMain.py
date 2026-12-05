@@ -274,6 +274,8 @@ def main(argv=None):
                 "the parent CMD/system PATH are unchanged."
             )
         preflight_windows_dll_path()
+    if getattr(plan.args, "PreparedTaxonomy", False):
+        raise ValueError("PreparedTaxonomy is an internal handoff; Smart Merge startup is not enabled")
     args = activateArguments(plan)
     setproctitle.setproctitle(f'TCFMain{args.ExecutionTime[4:]}')
     HybridConformer(cpuUsageThreshold=90).proc()
