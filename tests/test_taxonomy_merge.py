@@ -1,13 +1,13 @@
 """Automatic dual-table merge; synthetic committed wire snapshots only."""
 import unittest
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
 
 from scripts import bl002_snapshot_wire_preview as wire
 from scripts import bl002_comment_state_preview as comments
 from tests.test_bl002_snapshot_wire_preview import fixture
 from tests.test_bl002_pair_difference_preview import tree, meta, BASE_EDGE, BASE_META
-from text_category_profiler.pipeline.taxonomy_merge import merge_taxonomy
+from text_category_profiler.pipeline.taxonomy_merge import merge_taxonomy, merge_verified_taxonomy
 
 
 def merge(local_tree, local_class, external_tree, external_class, **changes):
@@ -102,6 +102,22 @@ class SmartMergeTests(unittest.TestCase):
         with self.assertRaises(wire.SnapshotWireError):
             merge(self.t, self.c, self.t, self.c, external_payloads=files,
                   expected_snapshot_id=sid, expected_version_id=vid)
+
+    def test_verified_reader_object_matches_wire_merge_and_rejects_changed_bytes(self):
+        t = tree(BASE_EDGE, ("Child", "New", "", "contains", ""))
+        c = meta(BASE_META, ("New", "新", "", ""))
+        files, sid, vid = fixture(tree=t, meta=c)
+        verified = wire.verify_wire_pair(files, expected_snapshot_id=sid,
+                                         expected_version_id=vid)
+        args = dict(local_tree=self.t, local_class=self.c,
+                    external=verified, expected_snapshot_id=sid, expected_version_id=vid)
+        self.assertEqual(merge_verified_taxonomy(**args), merge(self.t, self.c, t, c))
+        for changes in ({"expected_snapshot_id": "0"*64},
+                        {"expected_version_id": "0"*64},
+                        {"external": replace(verified, tree_bytes=t+b"\n")},
+                        {"external": object()}):
+            with self.subTest(changes=changes), self.assertRaises(wire.SnapshotWireError):
+                merge_verified_taxonomy(**dict(args, **changes))
 
     def test_appending_after_missing_newline_preserves_local_content(self):
         t, c = self.t.rstrip(b"\r\n"), self.c.rstrip(b"\r\n")
