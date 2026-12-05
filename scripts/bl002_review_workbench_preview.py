@@ -186,10 +186,10 @@ def create_workbench_app(**inputs):
         if contents is None:
             return "尚未選擇草稿。"
         try:
-            decode_draft_upload(contents)
+            raw = decode_draft_upload(contents)
         except wire.SnapshotWireError:
             return "草稿檔案格式或大小不符。"
-        return "已選擇草稿；尚未匯入或修改任何決策。"
+        return f"已選擇草稿（{len(raw)} bytes）；尚未匯入或修改任何決策。"
 
     @app.callback(Output(cid("download"), "data"), Output(cid("export-message"), "children"),
                   Input(cid("export"), "n_clicks"), State(cid("draft"), "data"),
