@@ -9,7 +9,7 @@ No model or review workbench dependency, no stage synchronization.
 from dataclasses import dataclass
 import csv
 import io
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from scripts import bl002_snapshot_wire_preview as wire
 from scripts import bl002_comment_state_preview as comments
@@ -69,6 +69,36 @@ def _label_key(label):
     return legacy._legacy_label(label.strip(), False).casefold()
 
 
+def require_acyclic_edges(edges):
+    """Reject cycles in the effective legacy graph, including other relations.
+
+    LoadTree discards the relation column; GetSubNodes uses exact normalized
+    endpoint strings. Kahn traversal is iterative and linear in distinct
+    nodes/edges, including disconnected components and self-loops.
+    Smart Merge refuses any cyclic effective graph rather than altering the
+    local source or silently dropping external relations.
+    """
+    outgoing = defaultdict(set)
+    indegree = {}
+    for parent, child in edges:
+        indegree.setdefault(parent, 0)
+        indegree.setdefault(child, 0)
+        if child not in outgoing[parent]:
+            outgoing[parent].add(child)
+            indegree[child] += 1
+    ready = deque(node for node, degree in indegree.items() if degree == 0)
+    visited = 0
+    while ready:
+        parent = ready.popleft()
+        visited += 1
+        for child in outgoing.get(parent, ()):
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+    if visited != len(indegree):
+        raise wire.SnapshotWireError("cyclic effective taxonomy graph")
+
+
 def merge_taxonomy(*, local_tree, local_class, external_payloads,
                    expected_snapshot_id, expected_version_id):
     """Return the immutable effective primary pair; local wins conflicts.
@@ -78,7 +108,8 @@ def merge_taxonomy(*, local_tree, local_class, external_payloads,
     targets are reserved. External suppressed records are not imported as
     active edges. Metadata is independent, including labels not yet used
     by a model. Missing metadata for newly introduced effective labels and
-    new case/normalization collisions fail closed. No three-way ancestry or
+    new case/normalization collisions and cyclic effective graphs fail closed.
+    No three-way ancestry or
     model-output scope is needed.
     """
     external = wire.verify_wire_pair(external_payloads,
@@ -168,6 +199,7 @@ def merge_verified_taxonomy(*, local_tree, local_class, external,
     cp = comments.project_tree(merged_tree)
     if comments.candidate_guard(lp, cp)["Blocked"]:
         raise wire.SnapshotWireError("local comment state would change")
+    require_acyclic_edges(cp["active_keys"])
     expected_nodes = {label for key in cp["active_keys"] for label in key}
     meta_rows = _records(merged_class, wire.CLASS_HEADERS, metadata=True)
     metadata_names = {row[0] for row, _ in meta_rows}
