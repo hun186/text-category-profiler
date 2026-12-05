@@ -128,7 +128,7 @@ def DataConvert(args,exeTimeDict=None):
         )
         args.WeiTechworkID = manager.acquire()
     
-    CMD = dataset_command(args, args_renderer=convert_to_args_str).render_shell()
+    CMD = dataset_command(args, args_renderer=convert_to_args_str).invocation(args)
     ShowElapsedTime(exeTimeDict["start"])
     print_command(CMD, label="DataConverter command")
     run_stage_command(CMD, "DataConverter")
@@ -151,7 +151,7 @@ def RunClassfier(args,exeTimeDict=None):
     print_args_summary(args)
     CMD = classifier_command(
         args, BertClassfierPath, args_renderer=convert_to_args_str
-    ).render_shell()
+    ).invocation(args)
     #stage_start_time = time.time()
     ShowElapsedTime(exeTimeDict["start"])
     print_command(CMD, label="RunClassfier command")
@@ -171,7 +171,7 @@ def CombineTestResult(args,exeTimeDict=None):
     print_args_summary(args)
     CMD = combine_command(
         args, BertClassfierPath, args_renderer=convert_to_args_str
-    ).render_shell()
+    ).invocation(args)
     ShowElapsedTime(exeTimeDict["start"])
     print_command(CMD, label="CombineTestResult command")
     run_stage_command(CMD, "CombineTestResult")
@@ -184,7 +184,7 @@ def TestResultVis(args,exeTimeDict=None):
     command = visualization_command(
         args, BertClassfierPath, args_renderer=convert_to_args_str
     )
-    CMD = command.render_shell()
+    CMD = command.invocation(args)
     stage_start_time = time.time()
     stage_banner("Test_result_Vis", detail="產生結果分析與視覺化網頁資料")
     print_args_summary(args)
