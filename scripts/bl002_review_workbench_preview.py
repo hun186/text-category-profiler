@@ -2,8 +2,13 @@
 
 Browser memory holds unverified claims only, never source bytes or candidate
 bytes. Every request revalidates claims against fixed server-side inputs.
-No authentication, durable storage, concurrency lock, launch or writeback.
+Manual browser download/import of unverified draft bytes only. No server file
+storage, authentication, concurrency lock, launch or taxonomy writeback.
 """
+import base64
+import binascii
+
+from scripts import bl002_review_draft_preview as draft_wire
 from scripts import bl002_review_decision_preview as decision
 from scripts import bl002_review_detail_preview as detail
 from scripts import bl002_multi_claim_preview as multi
@@ -15,6 +20,26 @@ PREFIX = "bl002-workbench-"
 SEARCH_LIMIT = 100
 QUERY_LIMIT = 200
 REMOVE = "REMOVE"
+DRAFT_FILENAME = "bl002-review-draft.json"
+MAX_UPLOAD_HEADER = 128
+
+
+def decode_draft_upload(contents):
+    """Decode a bounded browser data URL without trusting MIME or filename."""
+    limit = 4 * ((draft_wire.MAX_DRAFT_BYTES + 2) // 3)
+    if type(contents) is not str or len(contents) > limit + MAX_UPLOAD_HEADER + 1:
+        raise wire.SnapshotWireError("invalid or oversized draft upload")
+    header, sep, payload = contents.partition(",")
+    if (not sep or len(header) > MAX_UPLOAD_HEADER or not header.startswith("data:")
+            or not header.endswith(";base64") or not payload or len(payload) > limit):
+        raise wire.SnapshotWireError("invalid draft data URL")
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise wire.SnapshotWireError("invalid draft base64") from exc
+    if not 1 <= len(raw) <= draft_wire.MAX_DRAFT_BYTES:
+        raise wire.SnapshotWireError("draft byte budget exceeded")
+    return raw
 
 
 def search_items(packet, query, status, claims):
@@ -87,12 +112,26 @@ def create_workbench_app(**inputs):
 
     options, total = search_items(packet, "", "ALL", start["Claims"])
     app = Dash(__name__, title="智慧整合載入 — 多筆審核")
+    # Bound HTTP body before Dash decodes browser JSON; accommodates a full
+    # bounded base64 draft and a separate bounded current claims snapshot.
+    app.server.config["MAX_CONTENT_LENGTH"] = 8_000_000
     app.layout = html.Main([
         html.H2("智慧整合載入 — 多筆審核工作台"),
-        html.P("決策僅保留於本頁記憶體，重新整理會清除；不構成正式核准。"),
+        html.P("決策僅保留於本頁記憶體，重新整理會清除；請手動下載草稿備份，不構成正式核准。"),
         html.P("比較基準尚未證實為共同歷史版本。"),
         dcc.Store(id=cid("draft"), storage_type="memory", data=store(start)),
         html.P(progress_text(start), id=cid("progress")),
+        html.Section([
+            html.H3("審核草稿備份與恢復"),
+            html.Button("下載目前審核草稿", id=cid("export"), n_clicks=0),
+            dcc.Download(id=cid("download")),
+            html.Div("", id=cid("export-message"), role="status"),
+            dcc.Upload(id=cid("upload"), children=html.Button("選擇草稿 JSON"),
+                       multiple=False, max_size=draft_wire.MAX_DRAFT_BYTES,
+                       accept=".json,application/json"),
+            html.P("僅選擇檔案不會修改決策；確認匯入將取代本頁草稿。"),
+            html.Button("驗證匯入並取代本頁草稿", id=cid("restore"), n_clicks=0),
+        ]),
         dcc.Input(id=cid("query"), type="text", value="", maxLength=QUERY_LIMIT,
                   placeholder="搜尋分類鍵值", debounce=True),
         dcc.Dropdown(id=cid("filter"), value="ALL", clearable=False, options=[
@@ -124,11 +163,12 @@ def create_workbench_app(**inputs):
 
     @app.callback(Output(cid("detail"), "children"), Output(cid("choice"), "options"),
                   Output(cid("choice"), "value"),
-                  Input(cid("item"), "value"))
-    def show(item_id):
+                  Input(cid("item"), "value"), Input(cid("draft"), "data"))
+    def show(item_id, data):
         if item_id is None:
             return "尚未選擇項目。", [], None
         try:
+            validated(data)
             model = detail.inspect_review_item(packet_id=packet["PacketId"],
                                                item_id=item_id, **inputs)
             return item_gui.build_detail_component(model), [
@@ -138,13 +178,31 @@ def create_workbench_app(**inputs):
         except wire.SnapshotWireError:
             return "項目驗證失敗。", [], None
 
+    @app.callback(Output(cid("download"), "data"), Output(cid("export-message"), "children"),
+                  Input(cid("export"), "n_clicks"), State(cid("draft"), "data"),
+                  prevent_initial_call=True)
+    def export(n_clicks, data):
+        if (type(n_clicks) is not int or n_clicks < 1
+                or set(ctx.triggered_prop_ids) != {cid("export") + ".n_clicks"}):
+            return no_update, "未下載草稿。"
+        try:
+            progress = validated(data)
+            raw = draft_wire.export_draft(claims=progress["Claims"],
+                expected_claims_id=progress["ClaimsId"], **inputs)
+            return {"content": raw.decode("ascii"), "filename": DRAFT_FILENAME,
+                    "type": "application/json", "base64": False}, "草稿已產生，請確認瀏覽器下載。"
+        except wire.SnapshotWireError:
+            return no_update, "草稿驗證失敗，未產生下載。"
+
     @app.callback(Output(cid("draft"), "data"), Output(cid("progress"), "children"),
                   Output(cid("preview"), "disabled"), Output(cid("candidate"), "children"),
                   Output(cid("message"), "children"),
                   Input(cid("edit"), "n_clicks"), Input(cid("preview"), "n_clicks"),
+                  Input(cid("restore"), "n_clicks"),
                   State(cid("item"), "value"), State(cid("choice"), "value"),
-                  State(cid("draft"), "data"), prevent_initial_call=True)
-    def operate(edit_count, preview_count, item_id, action, data):
+                  State(cid("draft"), "data"), State(cid("upload"), "contents"),
+                  prevent_initial_call=True)
+    def operate(edit_count, preview_count, restore_count, item_id, action, data, upload):
         try:
             progress = validated(data)
         except wire.SnapshotWireError:
@@ -152,6 +210,14 @@ def create_workbench_app(**inputs):
         cleared = "尚未產生候選預覽。"
         trigger = ctx.triggered_id
         try:
+            if (trigger == cid("restore") and set(ctx.triggered_prop_ids) == {cid("restore") + ".n_clicks"}
+                    and type(restore_count) is int and restore_count > 0):
+                try:
+                    restored = draft_wire.restore_draft(decode_draft_upload(upload), **inputs)
+                except wire.SnapshotWireError:
+                    return no_update, progress_text(progress), not progress["CandidatePreviewEligible"], cleared, "草稿匯入驗證失敗；保留本頁決策。"
+                updated = restored["Progress"]
+                return store(updated), progress_text(updated), not updated["CandidatePreviewEligible"], cleared, "草稿已恢復；候選資料須重新驗證。"
             if (trigger == cid("edit") and set(ctx.triggered_prop_ids) == {cid("edit") + ".n_clicks"}
                     and type(edit_count) is int and edit_count > 0):
                 if (not wire.valid_id(item_id) or type(action) is not str
