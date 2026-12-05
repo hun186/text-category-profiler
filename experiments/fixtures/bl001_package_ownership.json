@@ -259,6 +259,11 @@
       "kind": "domain_module"
     },
     {
+      "path": "text_category_profiler/pipeline/taxonomy_merge.py",
+      "domain": "pipeline",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/pipeline/TCF_utils.py",
       "domain": "pipeline",
       "kind": "domain_module"
