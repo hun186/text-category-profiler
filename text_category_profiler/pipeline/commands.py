@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import sys
 from typing import Tuple
+from text_category_profiler.pipeline.configuration import ROOT_ONLY_TAXONOMY_OPTIONS
 
 
 def _forwarded_args(args) -> str:
@@ -10,7 +11,7 @@ def _forwarded_args(args) -> str:
     return "".join(
         f" --{key} {value}"
         for key, value in vars(args).items()
-        if value != ""
+        if value != "" and key not in ROOT_ONLY_TAXONOMY_OPTIONS
     )
 
 
@@ -34,7 +35,7 @@ class StageCommand:
         if self.suffixes:
             raise ValueError("Prepared taxonomy does not support shell suffixes")
         forwarded = tuple(f"--{key}={value}" for key, value in vars(args).items()
-                          if key not in {"doctor", "self_test", "require_cuda"}
+                          if key not in {"doctor", "self_test", "require_cuda"} | ROOT_ONLY_TAXONOMY_OPTIONS
                           and value != "")
         return (sys.executable, self.script, *forwarded)
 
