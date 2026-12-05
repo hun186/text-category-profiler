@@ -67,6 +67,7 @@ EXPECTED_ACTIONS = [
     ("BertDatasetSubDirExt", ("-BertDataDirExt", "--BertDatasetSubDirExt"), ""),
     ("TopicTreeDir", ("-TopicTreeDir", "--TopicTreeDir"), ""),
     ("TopicTreeFiles", ("-TopicTreeFiles", "--TopicTreeFiles"), "TopicTree.csv,TopicTree_AK4.csv"),
+    ("PreparedTaxonomy", ("--PreparedTaxonomy",), False),
     ("RemoveBertDataDir", ("-RMBertData", "--RemoveBertDataDir"), False),
     ("modelDir", ("-mdlDir", "--modelDir"), ""),
     ("MaxSeqLength", ("-MaxSeqLen", "--MaxSeqLength"), 180),
@@ -129,6 +130,10 @@ class ClassifierCliContractTests(unittest.TestCase):
 
     def test_canonical_aliases_and_defaults_are_stable(self):
         self.assertEqual(EXPECTED_ACTIONS, self._action_table())
+
+    def test_prepared_taxonomy_internal_handoff_defaults_off(self):
+        self.assertFalse(self.module.ClassfierOptionParser([]).PreparedTaxonomy)
+        self.assertTrue(self.module.ClassfierOptionParser(["--PreparedTaxonomy", "true"]).PreparedTaxonomy)
 
     def test_train_disables_test(self):
         args = self.module.ClassfierOptionParser(["--train", "true", "--test", "true"])
