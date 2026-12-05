@@ -104,12 +104,29 @@ class TaxonomyValidationTests(unittest.TestCase):
             self.assertEqual(paths, (os.path.join(directory, "TopicTree_AK4.csv"),
                                      os.path.join(directory, "TopicTree.csv")))
             self.assertEqual(metadata, os.path.join(directory, "ClassTable.csv"))
-            loader = Mock(return_value=([["Root", "New"]], {"Root": 1, "New": 1}))
+            args.BertDatasetSubDir = os.path.join(directory, "dataset-output")
+            record_dir = Path(args.BertDatasetSubDir, "OnlyForRecord")
+            raw_meta = b"ClassLabel,CT,Explanation,Notes\nNew,New,,\n"
+            Path(metadata).write_bytes(raw_meta)
+            for i, path in enumerate(paths):
+                Path(path).write_bytes(f"tree-{i}".encode())
+            def copy_trees(**kwargs):
+                record_dir.mkdir(parents=True, exist_ok=True)
+                for path in kwargs["TreeBaseFNList"]:
+                    (record_dir / Path(path).name).write_bytes(Path(path).read_bytes())
+                return [["Root", "New"]], {"Root": 1, "New": 1}
+            loader = Mock(side_effect=copy_trees)
             result = load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
             loader.assert_called_once_with(TreeBaseFNList=list(paths),
-                OutputPath=os.path.join("dataset-output", "OnlyForRecord"),
+                OutputPath=str(record_dir),
                 TreeSourceDir=directory)
             self.assertEqual(result.validation.labels, ("New", "Root"))
+            self.assertEqual((record_dir / "ClassTable.csv").read_bytes(), raw_meta)
+            load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
+            (record_dir / "ClassTable.csv").write_bytes(b"stale")
+            with self.assertRaisesRegex(ValueError, "PREPARED_CLASSTABLE_RECORD_MISMATCH"):
+                load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
+            self.assertEqual((record_dir / "ClassTable.csv").read_bytes(), b"stale")
 
     def test_prepared_pair_consumes_actual_metadata_file_without_default_fallback(self):
         with TemporaryDirectory() as directory:
