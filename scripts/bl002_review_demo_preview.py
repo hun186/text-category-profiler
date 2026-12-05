@@ -6,6 +6,7 @@ Only a fixed loopback address is used; the host is not authenticated.
 import argparse
 import csv
 import io
+import json
 
 from scripts import bl002_review_workbench_preview as workbench
 from scripts import bl002_snapshot_wire_preview as wire
@@ -45,9 +46,23 @@ def demo_inputs():
     return args
 
 
+def demo_model_preview():
+    """Synthetic old model metadata: no output index for Demo Added."""
+    names = ("Demo Root", "Demo Child")
+    labels = ("\n".join(names) + "\n").encode("utf-8")
+    config = json.dumps({"id2label": {str(i): name for i, name in enumerate(names)},
+                         "label2id": {name: i for i, name in enumerate(names)}}).encode("utf-8")
+    return {"model_type": "PytorchMMBERT", "model_labels": labels,
+            "expected_model_label_sha256": wire.digest(labels),
+            "dataset_labels": labels, "expected_dataset_label_sha256": wire.digest(labels),
+            "checkpoint_config": config, "expected_config_sha256": wire.digest(config),
+            "run_id": "demo-review-preview", "supplemental_trees": (),
+            "tree_order": ("primary",)}
+
+
 def create_demo_app():
     from dash import html
-    app = workbench.create_workbench_app(**demo_inputs())
+    app = workbench.create_workbench_app(model_preview=demo_model_preview(), **demo_inputs())
     app.layout.children.insert(0, html.P(
         "模擬資料專用：不讀取正式分類表、不寫回、不啟用模型。",
         id="bl002-demo-notice", style={"fontWeight": "bold"}))
