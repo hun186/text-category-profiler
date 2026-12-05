@@ -55,7 +55,7 @@ from text_category_profiler.pipeline.commands import (
     dataset_command,
     visualization_command,
 )
-from text_category_profiler.pipeline.configuration import PipelineContext
+from text_category_profiler.pipeline.configuration import PipelineContext, prepare_startup_taxonomy
 from text_category_profiler.pipeline.orchestrator import PipelineOrchestrator
 from text_category_profiler.pipeline.workpool import (
     DeliveryManager,
@@ -274,8 +274,7 @@ def main(argv=None):
                 "the parent CMD/system PATH are unchanged."
             )
         preflight_windows_dll_path()
-    if getattr(plan.args, "PreparedTaxonomy", False):
-        raise ValueError("PreparedTaxonomy is an internal handoff; Smart Merge startup is not enabled")
+    plan = prepare_startup_taxonomy(plan)
     args = activateArguments(plan)
     setproctitle.setproctitle(f'TCFMain{args.ExecutionTime[4:]}')
     HybridConformer(cpuUsageThreshold=90).proc()
