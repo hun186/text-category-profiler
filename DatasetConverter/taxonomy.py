@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Tuple
 
+from text_category_profiler.pipeline.configuration import prepared_taxonomy_paths
+
 
 @dataclass(frozen=True)
 class TaxonomyConfig:
@@ -41,6 +43,9 @@ def taxonomy_config_from_namespace(args: Any) -> TaxonomyConfig:
     source_files = tuple(
         item.strip() for item in args.TopicTreeFiles.split(",") if item.strip()
     )
+    prepared = prepared_taxonomy_paths(args)
+    if prepared is not None:
+        source_files, _ = prepared
     return TaxonomyConfig(
         source_files=source_files,
         source_directory=args.TopicTreeDir,
