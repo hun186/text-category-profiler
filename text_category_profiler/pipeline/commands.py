@@ -1,6 +1,7 @@
 """Pure specifications for the root pipeline's legacy shell commands."""
 
 from dataclasses import dataclass
+import sys
 from typing import Tuple
 
 
@@ -25,6 +26,17 @@ class StageCommand:
 
     def render_shell(self) -> str:
         return f"{self.executable} {self.script}{self.forwarded_args}{''.join(self.suffixes)}"
+
+    def invocation(self, args):
+        """Prepared runs pass literal arguments without shell interpretation."""
+        if not getattr(args, "PreparedTaxonomy", False):
+            return self.render_shell()
+        if self.suffixes:
+            raise ValueError("Prepared taxonomy does not support shell suffixes")
+        forwarded = tuple(f"--{key}={value}" for key, value in vars(args).items()
+                          if key not in {"doctor", "self_test", "require_cuda"}
+                          and value != "")
+        return (sys.executable, self.script, *forwarded)
 
 
 def dataset_command(args, args_renderer=_forwarded_args) -> StageCommand:
