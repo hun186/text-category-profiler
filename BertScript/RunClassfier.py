@@ -1,5 +1,7 @@
 import os
 import sys
+import io
+import stat
 from pathlib import Path
 
 # Keep ``python BertScript/RunClassfier.py`` compatible without searching
@@ -70,6 +72,65 @@ def WriteOccurringLabelList(BertDatasetSubDir):
     return OccuringLabelList
 
 
+_LABEL_LIST_NAME = "TopicAnalysis_LabelList.txt"
+_LABEL_LIST_MAX_BYTES = 16_000_000
+
+
+def _read_label_list_for_copy(path):
+    """Read bounded regular-file bytes and the existing loader's ordered labels."""
+    info = os.lstat(path)
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & 0x400):
+        raise ValueError("CLASSIFIER_LABEL_LIST_NOT_REGULAR")
+    with open(path, "rb") as handle:
+        raw = handle.read(_LABEL_LIST_MAX_BYTES + 1)
+    if not 1 <= len(raw) <= _LABEL_LIST_MAX_BYTES:
+        raise ValueError("CLASSIFIER_LABEL_LIST_SIZE")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError as exc:
+        raise ValueError("CLASSIFIER_LABEL_LIST_ENCODING") from exc
+    labels = tuple(line.strip() for line in io.StringIO(text, newline=None))
+    if (text.startswith("\ufeff") or not labels or len(set(labels)) != len(labels)
+            or any(not label or "\x00" in label for label in labels)):
+        raise ValueError("CLASSIFIER_LABEL_LIST_INVALID")
+    return raw, labels
+
+
+def _check_existing_label_list(src, des):
+    """Read both lists; return source bytes/labels and whether destination exists.
+
+    A missing destination is allowed; a missing source is not. This is an
+    ordinary cooperative workspace check, not a hostile filesystem sandbox.
+    """
+    raw, labels = _read_label_list_for_copy(src)
+    try:
+        _, existing = _read_label_list_for_copy(des)
+    except FileNotFoundError:
+        return raw, labels, False
+    if existing != labels:
+        raise ValueError("CLASSIFIER_LABEL_LIST_INDEX_MISMATCH")
+    return raw, labels, True
+
+
+def _copy_or_verify_label_list(src, des):
+    raw, labels, exists = _check_existing_label_list(src, des)
+    if not exists:
+        os.makedirs(os.path.dirname(des) or ".", exist_ok=True)
+        try:
+            # Exclusive creation: never overwrite a competing destination.
+            # On write failure leave any partial file for operator inspection.
+            with open(des, "xb") as handle:
+                handle.write(raw)
+        except FileExistsError:
+            pass
+    # Re-read both after the operation, including the competing-creator case.
+    # Preserve newline/outer whitespace equivalence of the existing loader.
+    if (_read_label_list_for_copy(src)[1] != labels
+            or _read_label_list_for_copy(des)[1] != labels):
+        raise ValueError("CLASSIFIER_LABEL_LIST_INDEX_MISMATCH")
+
+
 def CopyModelRelatedFiles(
         srcDir, desDir,datasetDBDir="datasetDB",onlyLabelFile=False
         ):
@@ -82,9 +143,7 @@ def CopyModelRelatedFiles(
                 ]:
             src = os.path.join(srcDir,file)
             des = os.path.join(desDir,file)
-            if os.path.isfile(des):
-                continue
-            MKDIRandCopy(src, des)
+            _copy_or_verify_label_list(src, des)
         if onlyLabelFile == True:
             return
         #模型訓練集統計與標註檔案留存，供分析人員參考
@@ -232,6 +291,11 @@ def _prepare_classifier(active_plan, *, render_pytorch_command,
             #print("outputDir",outputDir)
             #print("BertDatasetSubDir",BertDatasetSubDir)
             #將選中的output模型目錄更名，新增後綴標記 "_Using"，以免被其他程序誤用。
+            # Reject stale indices before claiming/renaming a TF model directory.
+            # CopyModelRelatedFiles rechecks after acquisition.
+            _check_existing_label_list(
+                os.path.join(outputDir, _LABEL_LIST_NAME),
+                os.path.join(BertDatasetSubDir, _LABEL_LIST_NAME))
             original_outputDir = outputDir
             if args.ModelType in ["TF15Bert"]:
                 using_outputDir = outputDir + f"_Using_{args.ExecutionTime}"
