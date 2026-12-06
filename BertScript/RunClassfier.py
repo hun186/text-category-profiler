@@ -12,7 +12,6 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 import time
 import shutil
-import platform
 import setproctitle
 from functools import partial
 
@@ -170,9 +169,10 @@ def CopyModelRelatedFiles(
                 continue
             MKDIRandCopy(src, des)
 
-def _prepare_classifier(active_plan, *, render_pytorch_command,
-                        render_tf_command):
+def _prepare_classifier(active_plan, *, render_pytorch_command):
         args = active_plan.args
+        if args.ModelType not in PYTORCH_MODEL_TYPES:
+            raise ValueError(f"Unsupported ModelType: {args.ModelType}")
         BertDatasetSubDir = active_plan.dataset_dir
         outputDir = active_plan.output_dir
         NewBertDatasetSubDir = BertDatasetSubDir
@@ -291,18 +291,11 @@ def _prepare_classifier(active_plan, *, render_pytorch_command,
             #print("outputDir",outputDir)
             #print("BertDatasetSubDir",BertDatasetSubDir)
             #將選中的output模型目錄更名，新增後綴標記 "_Using"，以免被其他程序誤用。
-            # Reject stale indices before claiming/renaming a TF model directory.
-            # CopyModelRelatedFiles rechecks after acquisition.
+            # Reject stale indices before copying the model label list.
+            # CopyModelRelatedFiles rechecks the ordered labels.
             _check_existing_label_list(
                 os.path.join(outputDir, _LABEL_LIST_NAME),
                 os.path.join(BertDatasetSubDir, _LABEL_LIST_NAME))
-            original_outputDir = outputDir
-            if args.ModelType in ["TF15Bert"]:
-                using_outputDir = outputDir + f"_Using_{args.ExecutionTime}"
-                #shutil.move(outputDir,using_outputDir)
-                os.rename(outputDir,using_outputDir)
-                outputDir = using_outputDir
-
             testResFile = get_testResFile_Name(
                 args.ModelType,BertDatasetSubDir=BertDatasetSubDir,outputDir=outputDir)
             key_values("Prediction output files after retry", [("testResFile", summarize_sequence(testResFile, limit=3))], icon="·")
@@ -315,97 +308,27 @@ def _prepare_classifier(active_plan, *, render_pytorch_command,
             #time.sleep(100)
 
 
-        #使用TF1.5 Bert模型(roberta)
-        if args.ModelType == "TF15Bert":
-            WindowsAnacondaPath = 'd:/ProgramData/Anaconda3'
-            WindowsAnacondaPromptCMD = os.path.join(
-                WindowsAnacondaPath,'Scripts/activate.bat')
-
-            BatFile = os.path.join(
-                BertClassfierPath, "run_classifier_script_automatic_dynamic.bat")
-            BatFileTemplateFile = os.path.join(
-                BertClassfierPath, "run_classifier_script_automatic_dynamic_template.txt")
-            #BatCMD = open(BatFile,'rt',encoding='utf-8').read()
-            with open(BatFileTemplateFile, 'rt', encoding='utf-8') as template_file:
-                template = template_file.read()
-            if args.train != True:
-                MES = f"Using the {args.ModelType} model in {outputDir} to predict."
-                MPLOGGER_TCFMain.logW(MES,logFile="TCFMain.log")
-            BatCMD = render_tf_command(
-                args, BertDatasetSubDir, outputDir, template,
-                windows="windows" in platform.system().lower())
-            run_log = os.path.join(BertDatasetSubDir, "logs", "RunClassfier.log")
-            with open(BatFile, 'wt', encoding='utf-8') as batch_file:
-                batch_file.write(BatCMD)
-            MES = f"RunClassfier command is written to {run_log}"
-            MPLOGGER_TCFMain.logW(MES, logFile="TCFMain.log", printOnScreen=False)
-            _display_model_command(BatCMD, run_log, background=args.train == True)
-            ClearOldTestResFile(BertDatasetSubDir=BertDatasetSubDir,outputDir=outputDir,testResFile=testResFile)
-
-
-            execution_plan = active_plan.__class__(
-                args, BertDatasetSubDir, outputDir, BatCMD, "tf",
-                BatFile, WindowsAnacondaPromptCMD if "windows" in platform.system().lower() else None)
-            #假設每秒至少推論60個樣本，且至少設為20秒給推論。
-            #runclassifier.py的write example速度則假設每秒至少600個
-            WatchedTimeBound = max(nTotalTest//60,20)+(nTotalTest)//500
-
-
-        elif args.ModelType in PYTORCH_MODEL_TYPES:
-            BatCMD = render_pytorch_command(
-                args, BertDatasetSubDir, outputDir, BertClassfierPath)
-            run_log = os.path.join(BertDatasetSubDir, "logs", "RunClassfier.log")
-            MES = f"RunClassfier command is written to {run_log}"
-            MPLOGGER_TCFMain.logW(MES, logFile="TCFMain.log", printOnScreen=False)
-            _display_model_command(BatCMD, run_log, background=args.train == True)
-            ClearOldTestResFile(BertDatasetSubDir=BertDatasetSubDir,outputDir=outputDir,testResFile=testResFile)
-            execution_plan = active_plan.__class__(
-                args, BertDatasetSubDir, outputDir, BatCMD, "pytorch")
-            #raise Exception
-            #if TestAfterConvert == True:
-                #os.system(f"python TextClassification_XLM_Pred.py -mdlDir {outputDir}")
-            WatchedTimeBound = 6000
+        BatCMD = render_pytorch_command(
+            args, BertDatasetSubDir, outputDir, BertClassfierPath)
+        run_log = os.path.join(BertDatasetSubDir, "logs", "RunClassfier.log")
+        MES = f"RunClassfier command is written to {run_log}"
+        MPLOGGER_TCFMain.logW(MES, logFile="TCFMain.log", printOnScreen=False)
+        _display_model_command(BatCMD, run_log, background=args.train == True)
+        ClearOldTestResFile(BertDatasetSubDir=BertDatasetSubDir,outputDir=outputDir,testResFile=testResFile)
+        execution_plan = active_plan.__class__(
+            args, BertDatasetSubDir, outputDir, BatCMD, "pytorch")
+        #raise Exception
+        #if TestAfterConvert == True:
+            #os.system(f"python TextClassification_XLM_Pred.py -mdlDir {outputDir}")
+        WatchedTimeBound = 6000
 
         key_values("Prediction result files", [("testResFile", summarize_sequence(testResFile, limit=3))])
-        runtime = {
-            "args": args,
-            "dataset_dir": BertDatasetSubDir,
-            "output_dir": outputDir,
-            "test_result_files": testResFile,
-            "watched_time_bound": WatchedTimeBound,
-            "original_output_dir": locals().get("original_outputDir"),
-            "using_output_dir": locals().get("using_outputDir"),
-        }
         return {
             "plan": execution_plan,
             "result_files": testResFile,
             "wait_until_stable": lambda filename: WaitUntilFileIsStable(
                 filename, WatchedTimeBound=WatchedTimeBound),
-            "finalize": lambda _active: _finalize_classifier(runtime),
         }
-
-
-def _finalize_classifier(runtime):
-        args = runtime["args"]
-        BertDatasetSubDir = runtime["dataset_dir"]
-        testResFile = runtime["test_result_files"]
-        outputDir = runtime["output_dir"]
-
-        #WatchedTimeBound = 6000
-        #如果是TF15Bert，將預測完的輸出結果移至資料集目錄。
-        if args.test == True:
-            if args.ModelType in ["TF15Bert"]:
-                for filename in testResFile:
-                    #src = filename
-                    des = os.path.join(
-                        BertDatasetSubDir, getFNFromFullPath(filename))
-                    shutil.move(filename,des)
-
-
-            #還原使用的output模型目錄名稱，以釋放此目錄使用權。
-            if args.ModelType in ["TF15Bert"]:
-                #shutil.move(using_outputDir,original_outputDir)
-                os.rename(runtime["using_output_dir"], runtime["original_output_dir"])
 
 
 def _retry_classifier_handoff(source, destination, *, rename=os.rename,
@@ -470,8 +393,7 @@ def _build_classifier_plan(argv, stage_api):
     return plan, {
         "prepare": partial(
             _prepare_classifier,
-            render_pytorch_command=stage_api.render_pytorch_command,
-            render_tf_command=stage_api.render_tf_command),
+            render_pytorch_command=stage_api.render_pytorch_command),
         "system": os.system,
         "wait_until_stable": WaitUntilFileIsStable,
         "rename": _classifier_transition_noreplace,
