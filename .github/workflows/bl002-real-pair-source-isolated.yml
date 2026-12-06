@@ -1,0 +1,26 @@
+name: BL-002 isolated source and repository baseline receipt
+on:
+  push:
+    branches: [tmp/bl002-real-pair-engine-20261207]
+permissions:
+  contents: read
+jobs:
+  source-baseline-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Package exact reviewed Git blobs only
+        shell: bash
+        run: |
+          git archive --format=zip --output="${RUNNER_TEMP}/bl002-exact-main.zip" 6dcc411e670c01b3d0386d58dde9272c54e0e1f4 scripts/__init__.py scripts/bl002_pair_difference_preview.py scripts/bl002_three_way_difference_preview.py scripts/bl002_comment_state_preview.py scripts/bl002_legacy_tree_parser_preview.py scripts/bl002_snapshot_wire_preview.py text_category_profiler/__init__.py text_category_profiler/pipeline/__init__.py text_category_profiler/pipeline/taxonomy_merge.py ClassesTree/data/TopicTree.csv ClassesTree/data/ClassTable.csv ClassesTree/data/TopicTree_AK4.csv
+          sha256sum "${RUNNER_TEMP}/bl002-exact-main.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bl002-exact-main
+          path: ${{ runner.temp }}/bl002-exact-main.zip
+          retention-days: 1
+          if-no-files-found: error
