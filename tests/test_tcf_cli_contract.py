@@ -135,6 +135,24 @@ class ClassifierCliContractTests(unittest.TestCase):
     def test_canonical_aliases_and_defaults_are_stable(self):
         self.assertEqual(EXPECTED_ACTIONS, self._action_table())
 
+    def test_supported_models_are_pytorch_only(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for model in ("PytorchMMBERT", "PytorchXLM", "PytorchRBTL3"):
+            for option in ("-mdlType", "--ModelType"):
+                with self.subTest(model=model, option=option):
+                    self.assertEqual(self.module.ClassfierOptionParser([option, model]).ModelType,
+                                     model)
+        for model in ("TF15Bert", "unknown"):
+            for option in ("-mdlType", "--ModelType"):
+                with self.subTest(model=model, option=option):
+                    message = StringIO()
+                    with redirect_stderr(message), self.assertRaises(SystemExit) as caught:
+                        self.module.ClassfierOptionParser([option, model])
+                    self.assertEqual(caught.exception.code, 2)
+                    self.assertIn(model, message.getvalue())
+                    self.assertIn("PytorchMMBERT", message.getvalue())
+
     def test_prepared_taxonomy_internal_handoff_defaults_off(self):
         self.assertFalse(self.module.ClassfierOptionParser([]).PreparedTaxonomy)
         self.assertTrue(self.module.ClassfierOptionParser(["--PreparedTaxonomy", "true"]).PreparedTaxonomy)
