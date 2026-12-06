@@ -4,6 +4,10 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
+## 2026-12-06 SQLite sampleSrc explicit read boundary (#434 revised)
+
+Owner clarified normal dataset readers should consume sampleSrc only. Supersede initial #434 generic discovery filter: restore stage_sql.py and data/df_utils.py exactly to main; do not hide arbitrary tables from generic readers. Explicitly select sampleSrc in CombineTestResult test DB (1), Test_result_Vis known dfOutputer/summary output DB reads (5), RawAndPredictionMerger DFPreambleCols_df_ALL (1). Count DB producers use sampleCount_Main/FixedTest/Elasticsearch; preserve LoadDatasetCount generic reader, RAND metadata and externally supplied CZJ corpus title DB (not established sampleSrc-only). Stage 1 CZJ samples adapter and Stage 2 SQL already select sampleSrc. No table drops, writes, recovery or migration. Existing Stage 3 mock asserts explicit input table; add private SQLite AST-call regression using actual canonical reader, ordinary and both internal candidate names, with generic multi-table compatibility and unchanged bytes. CI/Review pending; no production contamination or real WorkPool acceptance claimed.
+
 ## 2026-12-06 架構收斂基準（main `4454c59842060df093fe9525e0f00d7c1e702d51`）
 
 本節更新既有收斂路由，不撤銷原 Phase 0–5 完成條件，亦不授權實機部署。#425–#432 已合併；以可互換的重複運算為範圍，保留不同政策與相容 API。八批次獨立實作由 55 收斂至 25（不是全 repo LOC 指標）。結構 census 測試為 82 tracked／69 domain-owned／13 legacy preserved／0 unclassified；canonical import audit 55 modules。證據以 #432 exact HEAD 的 Hosted CI 為準，不把後續 main push 尚未完成的檢查當成 PASS。

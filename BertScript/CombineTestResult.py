@@ -360,7 +360,7 @@ def _combine_results(active_plan, database_dir):
         #print(indextoLabel)
 
         #讀取test.tsv，內含label答案。
-        df_test = dfFromSQLite3(os.path.join(datasetDir, active_plan.test_database))
+        df_test = dfFromSQLite3(os.path.join(datasetDir, active_plan.test_database), tableList="sampleSrc")
         for removeCol in ["index","ID"]:
             if removeCol in df_test.columns:
                 df_test = df_test.drop([removeCol],axis=1)

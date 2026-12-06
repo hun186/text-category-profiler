@@ -414,5 +414,64 @@ class StageSQLiteReaderTests(unittest.TestCase):
                         self.assertEqual(events, ["connect", "close"])
 
 
+class SampleSrcReadBoundaryTests(unittest.TestCase):
+    def test_dataset_and_result_call_sites_select_sample_src_on_private_database(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+        import copy
+
+        expected = {
+            "BertScript/CombineTestResult.py": 1,
+            "BertScript/Test_result_Vis.py": 5,
+            "text_category_profiler/pipeline/DataConverter_utils.py": 1,
+        }
+        provider = ast.parse((ROOT / "text_category_profiler/data/df_utils.py")
+                             .read_text(encoding="utf-8-sig"))
+        definition = next(n for n in provider.body if isinstance(n, ast.FunctionDef)
+                          and n.name == "dfFromSQLite3")
+        namespace = {"lite": sqlite3, "pd": pd}
+        exec(compile(ast.Module(body=[definition], type_ignores=[]),
+                     "canonical_reader", "exec"), namespace)
+        reader = namespace["dfFromSQLite3"]
+        with tempfile.TemporaryDirectory(prefix="sample-src-boundary-") as tmp:
+            path = Path(tmp) / "private.sqlite3"
+            names = ("sampleSrc", "__bl001_stage_" + "a" * 32,
+                     "__bl001_canonical_" + "b" * 32, "ordinary")
+            with closing(sqlite3.connect(path)) as conn:
+                for name in names:
+                    conn.execute(f'CREATE TABLE "{name}" (text TEXT)')
+                    conn.execute(f'INSERT INTO "{name}" VALUES (?)', (name,))
+                conn.commit()
+            original = path.read_bytes()
+            for filename, count in expected.items():
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8-sig"))
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name)
+                         and n.func.id == "dfFromSQLite3"
+                         and (filename != "text_category_profiler/pipeline/DataConverter_utils.py"
+                              or (n.args and isinstance(n.args[0], ast.Attribute)
+                                  and n.args[0].attr == "DFPSQL"))]
+                self.assertEqual(len(calls), count, filename)
+                for call in calls:
+                    with self.subTest(filename=filename, line=call.lineno):
+                        self.assertEqual(len(call.args), 1)
+                        self.assertEqual(len(call.keywords), 1)
+                        self.assertEqual(call.keywords[0].arg, "tableList")
+                        self.assertEqual(ast.literal_eval(call.keywords[0].value), "sampleSrc")
+                        expr = copy.deepcopy(call)
+                        expr.args = [ast.Constant(str(path))]
+                        result = eval(compile(ast.fix_missing_locations(ast.Expression(expr)),
+                                              filename, "eval"),
+                                      {"dfFromSQLite3": reader})
+                        self.assertEqual(result["text"].tolist(), ["sampleSrc"])
+            # Generic read-all and explicit non-sample tables retain their contract.
+            self.assertEqual(reader(path)["text"].tolist(), list(names))
+            self.assertEqual(reader(path, tableList="ordinary")["text"].tolist(),
+                             ["ordinary"])
+            self.assertEqual(path.read_bytes(), original)
+
+
 if __name__ == "__main__":
     unittest.main()
