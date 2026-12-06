@@ -610,24 +610,7 @@ def flattenTest():
     print(f"Are the two answers the same? {flattenListOld(t)==flattenList(t)}")
 #flattenTest()
     
-def SplitList(data, nChunks = 2):
-    result = []
-    nElemInSubList = int(len(data)/nChunks)
-    cong = len(data) % nChunks
-    #if len(data) % nChunks != 0:
-        #nElemInSubList += 1
-    for i in range(nChunks):
-        if i <= cong-1:
-            chunk = data[0:nElemInSubList+1]
-            data = data[nElemInSubList+1:]
-        else:
-            chunk = data[0:nElemInSubList]
-            data = data[nElemInSubList:]
-        result.append(chunk)
-    return result
-    return [
-        data[x:x+nElemInSubList] 
-        for x in range(0, len(data), nElemInSubList)]
+from text_category_profiler.core.collection_utils import SplitList
 
 def safe_set(x):
     """
@@ -952,10 +935,7 @@ def natural_keys(text):
     '''
     return [ atoi(c) for c in re.split(r'(\d+)', text) ]
 
-def removekey(d, key):
-    r = dict(d)
-    del r[key]
-    return r
+from text_category_profiler.core.collection_utils import removekey
 
 def GetFileSize(FilePath):
     return Path(FilePath).stat().st_size

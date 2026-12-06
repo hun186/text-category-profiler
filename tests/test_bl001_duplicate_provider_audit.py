@@ -309,5 +309,70 @@ class SharedPatternMatchingTests(unittest.TestCase):
                     fn(url, {"org": ["["]})
 
 
+class SharedPathAndGroupingTests(unittest.TestCase):
+    def load(self, path, names, scope):
+        import ast
+        tree = ast.parse((ROOT / path).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body if (
+            isinstance(node, ast.FunctionDef) and node.name in names
+        ) or (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "text_category_profiler.core.collection_utils"
+            and any(alias.name in names for alias in node.names)
+        )]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), path, "exec"), scope)
+        return scope
+
+    def test_path_wrappers_preserve_separator_precedence_and_latex_replacement(self):
+        import os
+        import sys
+        from types import ModuleType
+        from unittest.mock import patch
+        canonical = "text_category_profiler/core/utilities_path.py"
+        legacy = "DatasetConverter/old_utilities.py"
+        names = ("PathSEP", "RemoveIlleagalCharForFileNameForLatex")
+        actual = self.load(canonical, names, {"os": os})
+        facade = ModuleType("text_category_profiler.core.utilities_path")
+        for name in names:
+            setattr(facade, name, actual[name])
+        exports = self.load(legacy, names, {})
+        with patch.dict(sys.modules, {facade.__name__: facade}):
+            for path, expected in (
+                ("C:\\a\\b", "\\"), ("C:\\a/b", "/"),
+                ("/a/b", "/"), ("filename", os.path.sep),
+            ):
+                self.assertEqual(exports["PathSEP"](filePath=path), expected)
+                self.assertEqual(actual["PathSEP"](path), expected)
+            value = '中文/a\\b:c?d"e<f>g|h\n\xa0\t*j'
+            expected = "中文_a_b_c_d_e_f_g_h____j"
+            self.assertEqual(exports[names[1]](text=value), expected)
+            self.assertEqual(actual[names[1]](value), expected)
+            with self.assertRaises(TypeError):
+                exports["PathSEP"](None)
+
+    def test_grouping_and_dict_copy_keep_legacy_edge_contracts(self):
+        from text_category_profiler.core import collection_utils as shared
+        for path in ("DatasetConverter/old_utilities.py",
+                     "text_category_profiler/core/utilities.py"):
+            with self.subTest(path=path):
+                api = self.load(path, ("SplitList", "removekey"), {})
+                self.assertIs(api["SplitList"], shared.SplitList)
+                self.assertIs(api["removekey"], shared.removekey)
+                self.assertEqual(api["SplitList"](data=[1, 2, 3, 4, 5], nChunks=3),
+                                 [[1, 2], [3, 4], [5]])
+                self.assertEqual(api["SplitList"]("abc", 5), ["a", "b", "c", "", ""])
+                self.assertEqual(api["SplitList"]([], 2), [[], []])
+                self.assertEqual(api["SplitList"]([1], -1), [])
+                with self.assertRaises(ZeroDivisionError):
+                    api["SplitList"]([1], 0)
+                original = {"a": [1], "b": 2}
+                result = api["removekey"](d=original, key="b")
+                self.assertEqual(result, {"a": [1]})
+                self.assertIs(result["a"], original["a"])
+                self.assertEqual(original, {"a": [1], "b": 2})
+                with self.assertRaises(KeyError):
+                    api["removekey"](original, "missing")
+
+
 if __name__ == "__main__":
     unittest.main()

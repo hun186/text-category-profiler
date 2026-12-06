@@ -33,13 +33,8 @@ class fileNameNormalizer:
         return fileName.replace("\\","/")
 
 def PathSEP(filePath):
-    if "/" in filePath:
-        SEP = "/"
-    elif "\\" in filePath:
-        SEP = "\\"
-    else:
-        SEP = os.path.sep
-    return SEP
+    from text_category_profiler.core.utilities_path import PathSEP as shared
+    return shared(filePath)
 
 class pathSpliter:
     def proc(filePath):
@@ -277,24 +272,7 @@ def ListDiff(List1,List2):#Output:List1-List2
 
 from text_category_profiler.core.collection_utils import ListCap
 
-def SplitList(data, nChunks = 2):
-    result = []
-    nElemInSubList = int(len(data)/nChunks)
-    cong = len(data) % nChunks
-    #if len(data) % nChunks != 0:
-        #nElemInSubList += 1
-    for i in range(nChunks):
-        if i <= cong-1:
-            chunk = data[0:nElemInSubList+1]
-            data = data[nElemInSubList+1:]
-        else:
-            chunk = data[0:nElemInSubList]
-            data = data[nElemInSubList:]
-        result.append(chunk)
-    return result
-    return [
-        data[x:x+nElemInSubList] 
-        for x in range(0, len(data), nElemInSubList)]
+from text_category_profiler.core.collection_utils import SplitList
 
 from text_category_profiler.text.pattern_matching import CheckStringWithPatterns
 
@@ -412,11 +390,8 @@ def RemoveIlleagalCharForFileName(title, Mode = "FileName"):
     return result
 
 def RemoveIlleagalCharForFileNameForLatex(text):
-    result = text
-    IlleagalSet = ['/','\\',':','?','\"','<','>','|','\n','\xa0','\t','*']
-    for x in IlleagalSet:
-        result = result.replace(x,"_")
-    return result
+    from text_category_profiler.core.utilities_path import RemoveIlleagalCharForFileNameForLatex as shared
+    return shared(text)
 
 class strQ2BConverter:
     """ 全型字母、數字、括弧、空白轉半型 """
@@ -450,7 +425,4 @@ def natural_keys(text):
     '''
     return [ atoi(c) for c in re.split(r'(\d+)', text) ]
 
-def removekey(d, key):
-    r = dict(d)
-    del r[key]
-    return r
+from text_category_profiler.core.collection_utils import removekey
