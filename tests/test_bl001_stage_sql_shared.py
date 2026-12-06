@@ -327,5 +327,92 @@ class StageSQLiteTests(unittest.TestCase):
                     anchor.close()
 
 
+class StageSQLiteReaderTests(unittest.TestCase):
+    def reader(self, path, connect, pd):
+        source = (ROOT / path).read_text(encoding="utf-8-sig")
+        methods = [node for node in ast.parse(source).body
+                   if isinstance(node, ast.FunctionDef)
+                   and node.name == "dfFromSQLite3"]
+        self.assertEqual(len(methods), 1)
+        db = type("DB", (), {})()
+        db.connect = connect
+        namespace = {"lite": db, "pd": pd}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), path, "exec"),
+             namespace)
+        return namespace["dfFromSQLite3"]
+
+    def test_private_sqlite_projection_order_and_legacy_indexes(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+
+        class Tracked(sqlite3.Connection):
+            def close(self):
+                self.was_closed = True
+                super().close()
+
+        with tempfile.TemporaryDirectory(prefix="bl001-stage-reader-") as tmp:
+            path = Path(tmp) / "fixture.sqlite3"
+            with closing(sqlite3.connect(path)) as conn:
+                conn.execute("CREATE TABLE first (text TEXT, label TEXT)")
+                conn.execute("CREATE TABLE second (text TEXT, label TEXT)")
+                conn.execute("INSERT INTO first VALUES (?, ?)", ("中文", "A"))
+                conn.execute("INSERT INTO second VALUES (?, ?)", ("測試", "B"))
+                conn.commit()
+            original = path.read_bytes()
+            for stage in STAGES:
+                with self.subTest(stage=stage):
+                    opened = []
+                    def connect(filename):
+                        conn = sqlite3.connect(filename, factory=Tracked)
+                        opened.append(conn)
+                        return conn
+                    reader = self.reader(stage, connect, pd)
+                    all_rows = reader(path)
+                    self.assertEqual(all_rows["text"].tolist(), ["中文", "測試"])
+                    self.assertEqual(all_rows.index.tolist(), [0, 0])
+                    selected = reader(path, ["second", "first"], ["label", "text"])
+                    self.assertEqual(selected.columns.tolist(), ["label", "text"])
+                    self.assertEqual(selected["label"].tolist(), ["B", "A"])
+                    self.assertEqual(selected.index.tolist(), [0, 0])
+                    self.assertEqual(reader(path, "first")["label"].tolist(), ["A"])
+                    self.assertTrue(reader(path, []).empty)
+                    with self.assertRaises(pd.errors.DatabaseError):
+                        reader(path, "missing")
+                    self.assertEqual(len(opened), 5)
+                    self.assertTrue(all(conn.was_closed for conn in opened))
+                    for conn in opened:
+                        with self.assertRaises(sqlite3.ProgrammingError):
+                            conn.execute("SELECT 1")
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_discovery_and_projection_failures_close_connection(self):
+        for stage in STAGES:
+            for case in ("discover", "columns"):
+                with self.subTest(stage=stage, case=case):
+                    events = []
+                    error = LookupError("injected discovery failure")
+                    class Connection:
+                        def execute(self, query):
+                            events.append("discover")
+                            raise error
+                        def close(self):
+                            events.append("close")
+                    def connect(filename):
+                        events.append("connect")
+                        return Connection()
+                    reader = self.reader(stage, connect, object())
+                    if case == "discover":
+                        with self.assertRaises(LookupError) as caught:
+                            reader("fixture.sqlite3")
+                        self.assertIs(caught.exception, error)
+                        self.assertEqual(events, ["connect", "discover", "close"])
+                    else:
+                        with self.assertRaises(TypeError):
+                            reader("fixture.sqlite3", "first", [None])
+                        self.assertEqual(events, ["connect", "close"])
+
+
 if __name__ == "__main__":
     unittest.main()
