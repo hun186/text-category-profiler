@@ -22,7 +22,7 @@ def timeNow(FMT = "%Y%m%d%H%M%S"):
 
 def ShowElapsedTime(start_time):
     from text_category_profiler.core.timing import show_legacy_elapsed_time
-    return show_legacy_elapsed_time(start_time, time) 
+    return show_legacy_elapsed_time(start_time, time)
 
 from text_category_profiler.core.collection_utils import UniqueList
 from text_category_profiler.core.collection_utils import ListDiff

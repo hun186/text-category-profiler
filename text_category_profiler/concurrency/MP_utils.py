@@ -85,7 +85,8 @@ else:
         import text_category_profiler.concurrency.istarmap2 as istarmap # import to apply patch
 '''
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 
 class fileNameNormalizer:
     def proc(fileName):
