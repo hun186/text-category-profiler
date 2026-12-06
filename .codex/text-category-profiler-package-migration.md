@@ -134,7 +134,10 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
-- **2026-12-06 collection helper candidate:** 三個 utilities provider 的 `UniqueList`、`ListCap` 及 BertScript/core 的 `ListDiff` 原始實作相同，集中至 dependency-free `core/collection_utils.py`，保留既有名稱、參數和順序/集合行為，DatasetConverter 有額外 print 的 ListDiff 不變。既有 import 可繼續使用，函式 __module__ 轉為共用模組；外部 introspection/pickling 相容未做實機驗證。新增必要 ownership entry 與精確計數調整、既有 regression suite 加兩項行為測試。不新增管理工具，Hosted CI/Review 待驗。
+- **2026-12-06 hashing candidate:** 三份 `hash`/`hasher` 的相同 digest 邏輯集中到 `core/hashing.py`；保留原本函式名稱、簽名、hashlib provider、演算法選擇順序、Unicode/bytes 行為與原例外語意，不改任何分類、SampleID、雜湊演算法或既有資料。兩項既有 suite 回歸方法，ownership 80 tracked/67 canonical/13 legacy、canonical module count 53。Hosted CI/Review 待驗。
+
+
+- **2026-12-06 collection helper (#427 merged):** 三個 utilities provider 的 `UniqueList`、`ListCap` 及 BertScript/core 的 `ListDiff` 原始實作相同，集中至 dependency-free `core/collection_utils.py`，保留既有名稱、參數和順序/集合行為，DatasetConverter 有額外 print 的 ListDiff 不變。既有 import 可繼續使用，函式 __module__ 轉為共用模組；外部 introspection/pickling 相容未做實機驗證。新增必要 ownership entry 與精確計數調整、既有 regression suite 加兩項行為測試。不新增管理工具；P2 舊模組計數已修正，exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、完整 discovery 2129 tests (2043 PASS, 86 SKIP)，squash merge 59c2fc5243386d15a230d5a1bf59554fb82db970。
 
 
 - **2026-12-06 Stage-local SQLite reader (#426 merged):** 兩份相同 `dfFromSQLite3` 收斂至既有 `data.stage_sql.read_stage_sql`，維持 table/column 選擇、查詢順序、原始 index、既有連線模式及可信內部 SQL fragment 語意，新增失敗時關閉連線。兩個新測試覆蓋私有磁碟 SQLite、投影、順序、保留 index、空表選擇、無資料變更、缺表與 discovery/欄位錯誤收尾。未合併含 distinct/where/orderBy/limit 的 canonical reader，不宣稱不可信 SQL 安全；exact-head 23/23 Hosted CI、27/27 checks、正式 Review CLEAN，四組相容矩陣各 65/65（新增二項均 PASS），已合併 216790c3df69df871f49941932aab218700601ef，合併後 CI 另行確認。

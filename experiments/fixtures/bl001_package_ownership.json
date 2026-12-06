@@ -59,6 +59,11 @@
       "kind": "domain_module"
     },
     {
+      "path": "text_category_profiler/core/hashing.py",
+      "domain": "core",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/core/log_display.py",
       "domain": "core",
       "kind": "domain_module"

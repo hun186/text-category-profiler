@@ -850,15 +850,8 @@ class strQ2BConverter:
 '''
         
 def hasher(data, method="sha512"):
-    m = getattr(hashlib, method)()
-    if data == None:
-        return None
-    try:
-        m.update(data)
-    except:
-        data = data.encode('utf-8')
-        m.update(data)
-    return m.hexdigest()
+    from text_category_profiler.core.hashing import digest
+    return digest(data, method, hashlib)
 
 
 class FileHashDictBuilder:
