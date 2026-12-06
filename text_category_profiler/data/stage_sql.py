@@ -191,6 +191,21 @@ def write_stage_sql(sql_name, df, saving_columns, connect):
         cnx.close()
 
 
+def discover_committed_tables(conn):
+    """Preserve discovery order, excluding only exact internal staging names.
+
+    Both atomic writers use UUID-hex staging tables. Interrupted or active
+    candidates are not committed output, even when pandas has committed their
+    contents. This is a read policy, not an ownership or cleanup decision.
+    Explicit table selections remain outside this discovery policy.
+    """
+    import re
+
+    return [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table';"
+    ) if not re.fullmatch(r"__bl001_(?:stage|canonical)_[0-9a-f]{32}", row[0])]
+
+
 def read_stage_sql(sql_name, table_list, column_list, connect, pd):
     """Read stage SQLite tables with the legacy projection and row indexes.
 
@@ -203,9 +218,7 @@ def read_stage_sql(sql_name, table_list, column_list, connect, pd):
         if type(table_list) == str:
             table_list = [table_list]
         if table_list is None:
-            table_list = [row[0] for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table';"
-            )]
+            table_list = discover_committed_tables(conn)
         columns = "*" if column_list is None else ",".join(column_list)
         print("tableList", table_list)
         df = pd.DataFrame()

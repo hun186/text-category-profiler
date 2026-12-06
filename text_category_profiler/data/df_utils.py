@@ -881,8 +881,8 @@ def dfFromSQLite3(sql3File,
     if isinstance(tableList, str):
         tableList = [tableList]
     if tableList is None:
-        tableList = [r[0] for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table';")]
+        from text_category_profiler.data.stage_sql import discover_committed_tables
+        tableList = discover_committed_tables(conn)
 
     # 欄位字串
     cols = "*" if not columnList else ",".join(columnList)
@@ -911,8 +911,8 @@ def dfFromSQLite3_old(sql3File,
     if type(tableList) == str:
         tableList = [tableList]
     if tableList == None:
-        tableList = list(conn.execute("SELECT name FROM sqlite_master WHERE type='table';"))
-        tableList = [x[0] for x in tableList]
+        from text_category_profiler.data.stage_sql import discover_committed_tables
+        tableList = discover_committed_tables(conn)
     if columnList == None:
         ColumnStrings = "*"
     else:

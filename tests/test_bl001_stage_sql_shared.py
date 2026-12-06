@@ -414,5 +414,57 @@ class StageSQLiteReaderTests(unittest.TestCase):
                         self.assertEqual(events, ["connect", "close"])
 
 
+class CommittedSQLiteDiscoveryTests(unittest.TestCase):
+    def test_implicit_read_excludes_both_writers_candidates_without_deleting(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+        from text_category_profiler.data.stage_sql import discover_committed_tables
+        canonical = "text_category_profiler/data/df_utils.py"
+        source = ast.parse((ROOT / canonical).read_text(encoding="utf-8-sig"))
+        nodes = [n for n in source.body if isinstance(n, ast.FunctionDef)
+                 and n.name in ("dfFromSQLite3", "dfFromSQLite3_old")]
+        self.assertEqual(len(nodes), 2)
+        env = {"lite": sqlite3, "pd": pd}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), canonical, "exec"), env)
+        stage = StageSQLiteReaderTests()
+        readers = [(path, stage.reader(path, sqlite3.connect, pd)) for path in STAGES]
+        readers.extend((name, env[name]) for name in
+                       ("dfFromSQLite3", "dfFromSQLite3_old"))
+        staged = "__bl001_stage_" + "a" * 32
+        canonical_candidate = "__bl001_canonical_" + "b" * 32
+        ordinary = "__bl001_stage_notes"
+        with tempfile.TemporaryDirectory(prefix="bl001-discovery-") as tmp:
+            path = Path(tmp) / "private.sqlite3"
+            with closing(sqlite3.connect(path)) as conn:
+                for name, value in (("sampleSrc", "committed"),
+                                    (staged, "incomplete-stage"),
+                                    (ordinary, "ordinary"),
+                                    (canonical_candidate, "incomplete-canonical"),
+                                    ("other", "other-committed")):
+                    conn.execute(f'CREATE TABLE "{name}" (text TEXT)')
+                    conn.execute(f'INSERT INTO "{name}" VALUES (?)', (value,))
+                conn.commit()
+                self.assertEqual(discover_committed_tables(conn),
+                                 ["sampleSrc", ordinary, "other"])
+            original = path.read_bytes()
+            for provider, read in readers:
+                with self.subTest(provider=provider):
+                    frame = read(path)
+                    self.assertEqual(frame["text"].tolist(),
+                                     ["committed", "ordinary", "other-committed"])
+                    self.assertEqual(read(path, staged)["text"].tolist(),
+                                     ["incomplete-stage"])
+                    self.assertEqual(read(path, canonical_candidate)["text"].tolist(),
+                                     ["incomplete-canonical"])
+            self.assertEqual(path.read_bytes(), original)
+            with closing(sqlite3.connect(path)) as conn:
+                names = [row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table';")]
+                self.assertEqual(names, ["sampleSrc", staged, ordinary,
+                                         canonical_candidate, "other"])
+
+
 if __name__ == "__main__":
     unittest.main()
