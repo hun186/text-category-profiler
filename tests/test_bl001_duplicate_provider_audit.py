@@ -143,7 +143,7 @@ class SharedCollectionHelperTests(unittest.TestCase):
                 self.assertEqual(result, [3, 3, 2])
                 if provider == "DatasetConverter/old_utilities.py":
                     self.assertIsNot(exports["ListDiff"], shared.ListDiff)
-                    self.assertEqual(out.getvalue(), "List1, List2 [3, 1, 3, 2] [1]\\n")
+                    self.assertEqual(out.getvalue(), "List1, List2 [3, 1, 3, 2] [1]\n")
                 else:
                     self.assertIs(exports["ListDiff"], shared.ListDiff)
                     self.assertEqual(out.getvalue(), "")
