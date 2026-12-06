@@ -116,15 +116,19 @@ class LabelListCopyTests(unittest.TestCase):
             self.copy()
         self.assertTrue(self.d.is_dir())
 
-    def test_preflight_before_tf_model_rename(self):
+    def test_model_label_preflight_remains_before_copy_and_dispatch(self):
         prepare = next(n for n in self.parsed.body if
                        isinstance(n, ast.FunctionDef) and n.name == "_prepare_classifier")
-        checks = [n.lineno for n in ast.walk(prepare) if isinstance(n, ast.Call)
-                  and isinstance(n.func, ast.Name) and n.func.id == "_check_existing_label_list"]
-        renames = [n.lineno for n in ast.walk(prepare) if isinstance(n, ast.Call)
-                   and isinstance(n.func, ast.Attribute) and n.func.attr == "rename"]
-        self.assertTrue(checks and renames)
-        self.assertLess(min(checks), min(renames))
+        calls = [n for n in ast.walk(prepare) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name)]
+        checks = [n.lineno for n in calls if n.func.id == "_check_existing_label_list"]
+        copies = [n.lineno for n in calls if n.func.id == "CopyModelRelatedFiles"
+                  and any(k.arg == "onlyLabelFile" and isinstance(k.value, ast.Constant)
+                          and k.value.value is True for k in n.keywords)]
+        renders = [n.lineno for n in calls if n.func.id == "render_pytorch_command"]
+        self.assertTrue(checks and copies and renders)
+        self.assertLess(min(checks), min(copies))
+        self.assertLess(min(copies), min(renders))
 
 
 if __name__ == "__main__":
