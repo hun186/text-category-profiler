@@ -153,31 +153,7 @@ def dftoMySQL(df, db_settings=None, TableName = 'Samples'):
 
     
 def dfFromSQLite3(sql3File,tableList = None, columnList = None):
-    # Read sqlite query results into a pandas DataFrame
-    conn = lite.connect(sql3File)
-    if type(tableList) == str:
-        tableList = [tableList]
-    if tableList == None:
-        tableList = list(conn.execute("SELECT name FROM sqlite_master WHERE type='table';"))
-        tableList = [x[0] for x in tableList]
-    if columnList == None:
-        ColumnStrings = "*"
-    else:
-        ColumnStrings = ','.join(columnList)
-    print("tableList",tableList)
-    df = pd.DataFrame()
-    print("Start to load the sql3 file {}.".format(sql3File))
-    for name in tableList:
-        print("Loading the table {}".format(name))
-        #df = pd.read_sql_query("SELECT * FROM {}".format(table), conn)
-        
-        query = "SELECT {} FROM {}".format(ColumnStrings, name)
-        df = pd.concat(
-            [df,pd.read_sql_query(query, conn)])
-    
-    # Verify that result of SQL query is stored in the dataframe
-    #print(df.head())
-    conn.close()
-    return df
+    from text_category_profiler.data.stage_sql import read_stage_sql
+    return read_stage_sql(sql3File, tableList, columnList, lite.connect, pd)
 
 
