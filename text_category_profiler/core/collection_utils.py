@@ -26,3 +26,29 @@ def wrap(s, w):
 
 def OffsetWrap(s, StartOffset, ChunkUnit):
     return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+
+
+def SplitList(data, nChunks = 2):
+    result = []
+    nElemInSubList = int(len(data)/nChunks)
+    cong = len(data) % nChunks
+    #if len(data) % nChunks != 0:
+        #nElemInSubList += 1
+    for i in range(nChunks):
+        if i <= cong-1:
+            chunk = data[0:nElemInSubList+1]
+            data = data[nElemInSubList+1:]
+        else:
+            chunk = data[0:nElemInSubList]
+            data = data[nElemInSubList:]
+        result.append(chunk)
+    return result
+    return [
+        data[x:x+nElemInSubList]
+        for x in range(0, len(data), nElemInSubList)]
+
+
+def removekey(d, key):
+    r = dict(d)
+    del r[key]
+    return r
