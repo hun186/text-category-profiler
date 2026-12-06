@@ -6,6 +6,8 @@
 
 ## 2026-12-06 TF15Bert retirement — runtime dependency candidate
 
+Initial HEAD `a04893d7ce2512aa2557e5b889ebf966f4c14200` failed full discovery run 47633060578 (2148 tests, one failure, 86 skips): existing project-docs contract still required `tensorflow>=1.11.0`. Formal Codex P2 finding r4816103691 identified the same conflict. Replace only obsolete required backend with torch, retain other core dependency assertions, and assert three supported model names plus retirement notice in README. Existing independent TensorFlow-absence and scoped direct-import tests remain unchanged. No test skip or lowered gate. Revised candidate requires fresh full CI and Review.
+
 Following #440, remove the root direct tensorflow requirement and the obsolete TensorFlow-only BertScript requirements manifest; use root requirements for supported PyTorch installation. Update root README and existing Stage 2 CI test label. Keep six (retained local WordPiece), PyTorch/Transformers, and USE_TF=0 isolation for hosts with incompatible pre-existing TF installations. Extend existing runtime dependency tests to reject TF manifest declarations and direct TF/TF Hub/Transformers TF imports in scoped first-party Python paths. This is a pending CI source audit, not proof about all dynamic imports, external trust_remote_code models, standalone historical notebooks, bundled vendor demos or deployment snapshots. No uninstallation, deletion of operator model/data or real GPU/WorkPool acceptance. No new module or workflow. Exact-head Hosted CI and formal Code Review pending.
 
 ## 2026-12-06 TF15Bert retirement — remaining model code and local tokenizers (#440 merged)
