@@ -118,6 +118,60 @@ class ResultCombinationStageTests(unittest.TestCase):
                     mapping.assert_called_once()
                     handoff.assert_not_called()
 
+    def test_pytorch_prediction_labels_remain_literal_and_tf_probabilities_numeric(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+        import tempfile
+
+        # Load the actual computation with dependency stubs; use real pandas
+        # and private TSVs to check the read and mapping before source lookup.
+        CombineTestResult = self._combine_module()
+        cases = (
+            ("PytorchMMBERT", "NA\nNULL\n001\n",
+             ["NA", "NULL", "001"], ["NA", "NULL", "001"]),
+            ("PytorchXLM", "001\n002\n",
+             ["001", "002"], ["001", "002"]),
+            ("PytorchRBTL3", "NaN\n中文\n",
+             ["NaN", "中文"], ["NaN", "中文"]),
+            ("TF15Bert", "0.1\t0.9\n0.8\t0.2\n",
+             ["A", "B"], ["B", "A"]),
+        )
+        with tempfile.TemporaryDirectory(prefix="stage3-labels-") as tmp:
+            for model, raw, labels, expected in cases:
+                with self.subTest(model=model):
+                    path = Path(tmp) / "prediction.tsv"
+                    path.write_text(raw, encoding="utf-8")
+                    samples = pd.DataFrame({
+                        "OutLabel": [labels[0]] * len(expected),
+                        "text": [str(i) for i in range(len(expected))],
+                    })
+                    plan = ResultCombinationPlan(
+                        Namespace(datasetDataBaseSubDir="datasetDB", ModelType=model),
+                        str(Path(tmp) / "task_is_running_CombineTestResult"),
+                        tmp, result_file=str(path))
+                    def inspect_mapping(frame, *_args, **_kwargs):
+                        self.assertEqual(frame["pred_Type"].tolist(), expected)
+                        self.assertEqual(frame["text"].tolist(),
+                                         [str(i) for i in range(len(expected))])
+                        raise RuntimeError("mapping checked")
+                    with patch.object(CombineTestResult, "pd", pd), \
+                         patch.object(CombineTestResult, "PYTORCH_MODEL_TYPES",
+                                      ["PytorchMMBERT", "PytorchXLM", "PytorchRBTL3"]), \
+                         patch.object(CombineTestResult, "MPlogger", return_value=MagicMock()), \
+                         patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                         patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                         patch.object(CombineTestResult.LabelListLoader, "proc", return_value=labels), \
+                         patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples), \
+                         patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                         patch.object(CombineTestResult, "parallel_apply", side_effect=inspect_mapping) as lookup, \
+                         patch.object(CombineTestResult, "dfOutputer") as output:
+                        with self.assertRaisesRegex(RuntimeError, "mapping checked"):
+                            CombineTestResult._combine_results(plan, tmp)
+                        lookup.assert_called_once()
+                        output.assert_not_called()
+
     def test_combine_entrypoint_routes_through_result_combination_stage_runner(self):
         calls = []
         fake_stage = type("Stage", (), {

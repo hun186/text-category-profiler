@@ -370,7 +370,12 @@ def _combine_results(active_plan, database_dir):
         WatchedFN = os.path.join(datasetDir, active_plan.result_file)
         WaitUntilFileIsStable(WatchedFN)
         #df_result = pd.read_csv(os.path.join(outputDir, 'test_results.tsv'),sep='\t', header=None)
-        df_result = pd.read_csv(WatchedFN,sep='\t', header=None)
+        if args.ModelType in PYTORCH_MODEL_TYPES:
+            # PyTorch writes literal label names, not probability columns.
+            df_result = pd.read_csv(WatchedFN, sep='\t', header=None,
+                                    dtype=str, keep_default_na=False)
+        else:
+            df_result = pd.read_csv(WatchedFN,sep='\t', header=None)
         if df_test.shape[0] != df_result.shape[0]:
             MES = f"The number of test samples {df_test.shape[0]} is not the same as the number of result probability for test samples {df_result.shape[0]}"
             MPLOGGER_TCFMain.logW(MES)
