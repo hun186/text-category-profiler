@@ -229,7 +229,9 @@ class ListDivider:
             result.append(List[CIL[i]:CIL[i+1]])
         return result
     
-from text_category_profiler.text.pattern_matching import CapWords
+def CapWords(s, ignorePreposition = True):
+    from text_category_profiler.text.pattern_matching import CapWords as shared
+    return shared(s, ignorePreposition=ignorePreposition)
         
 
 

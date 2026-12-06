@@ -413,7 +413,9 @@ class ListCutPicker:
                         res.extend(partSrc[start:end])
         return res
     
-from text_category_profiler.text.pattern_matching import CapWords
+def CapWords(s, ignorePreposition = True):
+    from text_category_profiler.text.pattern_matching import CapWords as shared
+    return shared(s, ignorePreposition=ignorePreposition)
         
 
 

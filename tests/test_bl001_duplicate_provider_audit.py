@@ -411,7 +411,10 @@ class SharedLegacyTextAndSortTests(unittest.TestCase):
                     with self.assertRaises(TypeError):
                         api["CapWords"]("and", ignorePreposition=False)
                 else:
-                    self.assertIs(api["CapWords"], shared.CapWords)
+                    from unittest.mock import patch
+                    with patch.object(shared, "CapWords", return_value="delegate") as call:
+                        self.assertEqual(api["CapWords"]("and"), "delegate")
+                        call.assert_called_once_with("and", ignorePreposition=True)
                     self.assertEqual(api["CapWords"]("and"), "and")
                     self.assertEqual(api["CapWords"]("and", ignorePreposition=False), "And")
                     self.assertEqual(api["CapWords"]("  中文  aBC  "), "中文 ABC")
