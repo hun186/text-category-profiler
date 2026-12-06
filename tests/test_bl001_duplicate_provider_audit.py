@@ -261,5 +261,53 @@ class SharedTimingAndSliceTests(unittest.TestCase):
                         api["wrap"]("abc", 2, pieceUBD=1)
 
 
+class SharedPatternMatchingTests(unittest.TestCase):
+    def exports(self, path):
+        import ast
+        tree = ast.parse((ROOT / path).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body
+                 if isinstance(node, ast.ImportFrom)
+                 and node.module == "text_category_profiler.text.pattern_matching"]
+        scope = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), path, "exec"), scope)
+        return scope
+
+    def providers(self):
+        return ("DatasetConverter/old_utilities.py", "BertScript/utilities.py",
+                "text_category_profiler/text/TextProcessor_utils.py")
+
+    def test_literal_first_match_order_identity_and_no_match(self):
+        from text_category_profiler.text import pattern_matching as shared
+        for path in self.providers():
+            with self.subTest(path=path):
+                fn = self.exports(path)["CheckStringWithPatterns"]
+                self.assertIs(fn, shared.CheckStringWithPatterns)
+                self.assertEqual(fn(string="中文分類", PatternList=["分類", "中文"]),
+                                 (True, "分類"))
+                self.assertEqual(fn("Abc", ["abc"]), (False, None))
+                self.assertEqual(fn("abc", ["", "abc"]), (True, ""))
+                self.assertEqual(fn("abc", iter(())), (False, None))
+                with self.assertRaises(TypeError):
+                    fn("abc", [None])
+
+    def test_regex_keeps_key_order_match_not_search_and_errors(self):
+        import re
+        from text_category_profiler.text import pattern_matching as shared
+        for path in self.providers():
+            with self.subTest(path=path):
+                fn = self.exports(path)["CheckStringWithRePatterns"]
+                self.assertIs(fn, shared.CheckStringWithRePatterns)
+                url = "https://example.org/分類"
+                first = re.compile(r"https://.*")
+                self.assertEqual(fn(url, {"org": [first, r".*"], "example": [r".*"]}),
+                                 (True, first))
+                self.assertEqual(fn(url, {"org": [r"example"]}), (False, None))
+                self.assertEqual(fn(url, {"absent": ["["]}), (False, None))
+                self.assertEqual(fn(url, {"org": [r"nomatch", r".*分類"]}),
+                                 (True, r".*分類"))
+                with self.assertRaises(re.error):
+                    fn(url, {"org": ["["]})
+
+
 if __name__ == "__main__":
     unittest.main()

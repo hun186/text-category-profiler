@@ -296,26 +296,9 @@ def SplitList(data, nChunks = 2):
         data[x:x+nElemInSubList] 
         for x in range(0, len(data), nElemInSubList)]
 
-def CheckStringWithPatterns(string, PatternList):
-    for pat in PatternList:
-        if pat in string:
-            return True, pat
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithPatterns
 
-def CheckStringWithRePatterns(string, RePatternDict):
-    '''
-    RePatternDict = {
-        "setn.com":["^((?!News.aspx).)*$"],
-        "mirrormedia.mg":[".*/category/.*",
-                         ".*/section/.*"],
-                    ]
-    '''
-    for key in RePatternDict.keys():
-        if key in string:
-            for regex in RePatternDict[key]:                
-                if re.match(regex,string) != None:
-                    return True, regex
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithRePatterns
 
 def getMFNFromFN(FN):
     r'''
