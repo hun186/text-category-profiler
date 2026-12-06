@@ -299,6 +299,11 @@
       "kind": "package_initializer"
     },
     {
+      "path": "text_category_profiler/text/pattern_matching.py",
+      "domain": "text",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/text/similarity_utils.py",
       "domain": "text",
       "kind": "domain_module"

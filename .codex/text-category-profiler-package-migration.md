@@ -134,7 +134,10 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
-- **2026-12-06 timing/slicing candidate:** `timeNow` 四份（包含 canonical MP logger）與 stage `ShowElapsedTime` 兩份集中至 dependency-free `core/timing.py`，保留原 clock provider、參數與列印/回傳；canonical elapsed 另有回傳值與預設值，不改。`OffsetWrap` 三份與 stage `wrap` 兩份移至既有 `core/collection_utils.py`，保留原切片行為；canonical 有 pieceUBD 上限不改。切片 re-export __module__ 改變，外部 introspection/pickle 未實機驗證。兩項既有 suite 回歸測試、ownership 81 tracked/68 canonical/13 legacy、canonical modules 54。初版 CI 因新增行尾空白及既有 MP clock AST contract 失敗；移除新增空白並讓 canonical MP clock 使用相同 delegate，保留既有 legacy MP import 與測試原樣。修正後 Hosted CI/Review 待驗。
+- **2026-12-06 pattern matching candidate:** 兩個 stage utilities 與 canonical TextProcessor_utils 的 `CheckStringWithPatterns`、`CheckStringWithRePatterns` 完全相同，集中至僅 stdlib `re` 的 `text/pattern_matching.py`。維持舊 import 名稱、簽名、first-match 與 regex match 非 search、原例外語意。re-export __module__ 改變，外部 introspection/pickle 或替換 provider.re 的非標準呼叫未實機驗證。既有 suite 新增兩項測試、ownership 82 tracked/69 canonical/13 legacy、canonical modules 55；Hosted CI/Review 待驗。
+
+
+- **2026-12-06 timing/slicing (#429 merged):** `timeNow` 四份（包含 canonical MP logger）與 stage `ShowElapsedTime` 兩份集中至 dependency-free `core/timing.py`，保留原 clock provider、參數與列印/回傳；canonical elapsed 另有回傳值與預設值，不改。`OffsetWrap` 三份與 stage `wrap` 兩份移至既有 `core/collection_utils.py`，保留原切片行為；canonical 有 pieceUBD 上限不改。切片 re-export __module__ 改變，外部 introspection/pickle 未實機驗證。兩項既有 suite 回歸測試、ownership 81 tracked/68 canonical/13 legacy、canonical modules 54。初版 CI 因新增行尾空白及既有 MP clock AST contract 失敗；移除新增空白並讓 canonical MP clock 使用相同 delegate，保留既有 legacy MP import 與測試原樣。修正後 exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、2133 tests (2047 PASS, 86 SKIP)，squash merge e684ebfda06e7834f19f571fa3a4910abad5f648。
 
 
 - **2026-12-06 hashing (#428 merged):** 三份 `hash`/`hasher` 的相同 digest 邏輯集中到 `core/hashing.py`；保留原本函式名稱、簽名、hashlib provider、演算法選擇順序、Unicode/bytes 行為與原例外語意，不改任何分類、SampleID、雜湊演算法或既有資料。兩項既有 suite 回歸方法，ownership 80 tracked/67 canonical/13 legacy、canonical module count 53。exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、2131 tests (2045 PASS, 86 SKIP)，squash merge 0fada6f1960b49f71fd59a864660baec184e285c。
