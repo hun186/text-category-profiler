@@ -352,7 +352,7 @@ def ClassfierOptionParser(argv=None):
         "-mdlType", "--ModelType",
         help=("The model implementation to use. "
               f"Production default: {DEFAULT_MODEL_TYPE}."),
-        type=str, default=DEFAULT_MODEL_TYPE)
+        type=str, choices=PYTORCH_MODEL_TYPES, default=DEFAULT_MODEL_TYPE)
     parser.add_argument(
         "-ZeroShot", "--ActiveHTCZeroshot", help="Active Zero-Shot Learning with Hierarchical Text Classification",
         type=str2bool, default=False)

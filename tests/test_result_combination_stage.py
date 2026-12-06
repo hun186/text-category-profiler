@@ -27,12 +27,14 @@ class ResultCombinationStageTests(unittest.TestCase):
             "ClassesTree.Label_utils")}
         dependency_stubs["matplotlib.colors"].LogNorm = MagicMock()
         with patch.dict(sys.modules, dependency_stubs):
-            return importlib.import_module("BertScript.CombineTestResult")
+            module = importlib.import_module("BertScript.CombineTestResult")
+        module.PYTORCH_MODEL_TYPES = ["PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"]
+        return module
 
     def test_combination_computation_consumes_plan_canonical_inputs(self):
         CombineTestResult = self._combine_module()
         plan = ResultCombinationPlan(
-            Namespace(datasetDataBaseSubDir="datasetDB", ModelType="TF15Bert"),
+            Namespace(datasetDataBaseSubDir="datasetDB", ModelType="PytorchMMBERT"),
             "/custom_rdy_for_CombineTestResult", "/output",
             source_db_glob="CUSTOM_DB_PATTERN", label_file="custom-labels.txt",
             test_database="custom-test.sql3", result_file="custom-results.tsv")
@@ -57,7 +59,7 @@ class ResultCombinationStageTests(unittest.TestCase):
 
     def test_mismatched_result_counts_stop_before_mapping_output_and_handoff(self):
         CombineTestResult = self._combine_module()
-        for model in ("TF15Bert", "PytorchMMBERT"):
+        for model in ("PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"):
             for sample_count, prediction_count in ((2, 1), (1, 2), (2, 0), (0, 2)):
                 with self.subTest(model=model, samples=sample_count, predictions=prediction_count):
                     samples = MagicMock(columns=["OutLabel", "text"], shape=(sample_count, 2))
@@ -96,7 +98,7 @@ class ResultCombinationStageTests(unittest.TestCase):
 
     def test_equal_result_counts_continue_to_existing_mapping(self):
         CombineTestResult = self._combine_module()
-        for model in ("TF15Bert", "PytorchMMBERT"):
+        for model in ("PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"):
             with self.subTest(model=model):
                 samples = MagicMock(columns=["OutLabel", "text"], shape=(2, 2))
                 predictions = MagicMock(shape=(2, 1))
@@ -108,7 +110,6 @@ class ResultCombinationStageTests(unittest.TestCase):
                      patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples), \
                      patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
                      patch.object(CombineTestResult.pd, "read_csv", return_value=predictions), \
-                     patch.object(CombineTestResult, "PYTORCH_MODEL_TYPES", ["PytorchMMBERT"]), \
                      patch.object(CombineTestResult.pd, "DataFrame",
                                   side_effect=RuntimeError("mapping reached")) as mapping:
                     with self.assertRaisesRegex(RuntimeError, "mapping reached"):
@@ -118,7 +119,7 @@ class ResultCombinationStageTests(unittest.TestCase):
                     mapping.assert_called_once()
                     handoff.assert_not_called()
 
-    def test_pytorch_prediction_labels_remain_literal_and_tf_probabilities_numeric(self):
+    def test_pytorch_prediction_labels_remain_literal(self):
         try:
             import pandas as pd
         except ImportError:
@@ -135,8 +136,6 @@ class ResultCombinationStageTests(unittest.TestCase):
              ["001", "002"], ["001", "002"]),
             ("PytorchRBTL3", "NaN\n中文\n",
              ["NaN", "中文"], ["NaN", "中文"]),
-            ("TF15Bert", "0.1\t0.9\n0.8\t0.2\n",
-             ["A", "B"], ["B", "A"]),
         )
         with tempfile.TemporaryDirectory(prefix="stage3-labels-") as tmp:
             for model, raw, labels, expected in cases:
@@ -172,6 +171,19 @@ class ResultCombinationStageTests(unittest.TestCase):
                         lookup.assert_called_once()
                         output.assert_not_called()
 
+    def test_retired_tf_result_combination_rejects_before_inputs_or_output(self):
+        CombineTestResult = self._combine_module()
+        for model in ("TF15Bert", "unknown"):
+            with self.subTest(model=model):
+                with patch.object(CombineTestResult, "MPlogger") as logger, \
+                     patch.object(CombineTestResult, "dfFromSQLite3") as samples, \
+                     patch.object(CombineTestResult.pd, "read_csv") as predictions, \
+                     patch.object(CombineTestResult, "dfOutputer") as output:
+                    with self.assertRaisesRegex(ValueError, "Unsupported ModelType"):
+                        CombineTestResult._combine_results(self.plan(model), "/private")
+                    for operation in (logger, samples, predictions, output):
+                        operation.assert_not_called()
+
     def test_combine_entrypoint_routes_through_result_combination_stage_runner(self):
         calls = []
         fake_stage = type("Stage", (), {
@@ -194,7 +206,7 @@ class ResultCombinationStageTests(unittest.TestCase):
                 CombineTestResult.main([], stage_api=fake_stage)
         self.assertEqual(len(calls), 1)
 
-    def plan(self, model="TF15Bert"):
+    def plan(self, model="PytorchMMBERT"):
         return ResultCombinationPlan(Namespace(datasetDataBaseSubDir="datasetDB", ModelType=model), "/x_rdy_for_CombineTestResult", "/o")
 
     def test_plan_records_canonical_input_names(self):
@@ -217,7 +229,7 @@ class ResultCombinationStageTests(unittest.TestCase):
                        if isinstance(target, ast.Name) and target.id == "PYTORCH_MODEL_TYPES"}
         self.assertEqual(assignments["PYTORCH_MODEL_TYPES"],
                          ["PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"])
-        self.assertEqual(self.plan().args.ModelType, "TF15Bert")
+        self.assertEqual(self.plan().args.ModelType, "PytorchMMBERT")
 
     def test_failure_prevents_visualization_handoff(self):
         calls = []
