@@ -4,7 +4,11 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
-## 2026-12-06 TF15Bert retirement — Stage 2 candidate
+## 2026-12-06 TF15Bert retirement — legacy classifier files candidate
+
+#438 merged `b26ef639eeeacc14d2bf70cd43abdfcc95e52de1`: exact-head 28/28 workflows, 41/41 checks, Review CLEAN; 2141 tests (2055 PASS, 86 SKIP). Retire 7 dedicated BAT launchers, 1 template, 1 manual TF test launcher, 5 TF classifier scripts (including TF Hub and copies), 2 TF MultiGPU scripts. Inspected actual TF imports and launcher commands; active Stage 2 and 3 paths no longer dispatch them. Preserve upstream BERT README with explicit historical notice, LICENSE, all model/data files, shared tokenizer files, remaining modeling/pretraining/research modules, deployment snapshot and dependency manifests. GitHub code search returned zero even for known occurrences, so exhaustive external/dynamic callers are not established. No claim of complete TF dependency removal. Remaining callers/tokenizer import audit must precede dependency deletion. Regression asserts retired paths absent and supported classifier present. CI/Review pending; no production changes or real runtime acceptance.
+
+## 2026-12-06 TF15Bert retirement — Stage 2 (#438 merged)
 
 Remove TF-specific model-directory rename, generated batch/template invocation, output relocation, probability artifact paths, renderer and dispatch in existing active modules. Preserve PyTorch command, ordered LabelList preflight, checkpoint selection, training/test lifecycle, no-overwrite handoff and existing shell-exit policy. Unsupported legacy plan/model kind fails explicitly. ModelKind remains for pending/pytorch lifecycle, no new module. Replace retired positive TF execution tests with rejection and retained PyTorch checks. Historical TF source files, package dependency manifests, old CLI keep_checkpoint_max option, deployment snapshots and shared tokenizer still require caller audit; no user model/database deletion. #437 merged `60ec5233f80d3ad4c46329ab2ba92d466f4a01c8`: 29/29 workflows, 37/37 checks, Review CLEAN, 2153 tests (2067 PASS, 86 SKIP). Current candidate pending Hosted CI and Review.
 
