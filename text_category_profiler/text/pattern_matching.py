@@ -24,3 +24,30 @@ def CheckStringWithRePatterns(string, RePatternDict):
                 if re.match(regex,string) != None:
                     return True, regex
     return False, None
+
+
+def LinkFillerOld(Link, CtrlPath):
+    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
+    HomeLink = "/".join(CtrlPath.split("/")[0:3])
+    if Link.startswith("."):
+        Link = CtrlDir+'.'.join(Link.split(".")[1:])
+    elif Link.startswith("/"):
+        Link = HomeLink+Link
+    elif Link.startswith("#"):
+        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
+    #elif (not Link.startswith("http")) and ("aspx" in Link):
+    elif (not Link.startswith("http")) and (not Link.startswith("/")):
+        Link = HomeLink+"/"+Link
+    return Link
+
+
+def CapWords(s, ignorePreposition = True):
+    #print("CapWords", s)
+    if all([ignorePreposition,
+            s in ["and","of","to","on","above","below","under",
+                  "at","a","an","the"],
+            ]):
+        return s
+    else:
+        lst = [word[0].upper() + word[1:] for word in s.split()]
+        return " ".join(lst)

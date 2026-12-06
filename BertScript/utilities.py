@@ -62,19 +62,7 @@ def LinkFiller(Link, CtrlPath):
         Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def MKDIR(DirName):
     os.makedirs(DirName, exist_ok=True)

@@ -229,16 +229,7 @@ class ListDivider:
             result.append(List[CIL[i]:CIL[i+1]])
         return result
     
-def CapWords(s, ignorePreposition = True):
-    #print("CapWords", s)
-    if all([ignorePreposition,
-            s in ["and","of","to","on","above","below","under",
-                  "at","a","an","the"],
-            ]):
-        return s
-    else:
-        lst = [word[0].upper() + word[1:] for word in s.split()]
-        return " ".join(lst)
+from text_category_profiler.text.pattern_matching import CapWords
         
 
 
@@ -261,8 +252,8 @@ def ShowElapsedTime(start_time):
     return show_legacy_elapsed_time(start_time, time)
     
 def ShowStepCostTime(start_time, JobName = ""):
-    elapsed_time = time.time() - start_time
-    print("It cost {:.4f} seconds for this job {}".format(elapsed_time, JobName)) 
+    from text_category_profiler.core.timing import show_step_cost_time
+    return show_step_cost_time(start_time, JobName, time)
 
 from text_category_profiler.core.collection_utils import UniqueList
 def ListDiff(List1,List2):#Output:List1-List2
@@ -345,19 +336,7 @@ def LinkFiller(Link, CtrlPath, SpecLinkFiller=None):
             Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def BackUp(FileName):
     if "." in FileName:
@@ -414,15 +393,8 @@ from text_category_profiler.core.collection_utils import wrap
 
 from text_category_profiler.core.collection_utils import OffsetWrap
 
-def atoi(text):
-    return int(text) if text.isdigit() else text
+from text_category_profiler.core.collection_utils import atoi
 
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
+from text_category_profiler.core.collection_utils import natural_keys
 
 from text_category_profiler.core.collection_utils import removekey
