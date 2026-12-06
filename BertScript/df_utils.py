@@ -62,12 +62,8 @@ class dfOutputer:
 
 
 def TSVtodf(InputCSV, sep = ','):
-    # Import CSV
-    df = pd.read_csv(
-        InputCSV, sep = sep,
-        quoting=csv.QUOTE_NONE, quotechar="", escapechar="\\",
-        encoding="utf-8", header = None)
-    return df
+    from text_category_profiler.data.stage_tsv import read_stage_tsv
+    return read_stage_tsv(pd.read_csv, InputCSV, sep)
 
 def dftoMySQL(df, db_settings=None, TableName = 'Samples'):
     db_settings = {

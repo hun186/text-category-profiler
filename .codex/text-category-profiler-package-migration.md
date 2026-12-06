@@ -134,6 +134,9 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
+- **2026-12-06 Stage-local TSV reader candidate:** 兩份相同 `TSVtodf(InputCSV, sep=',')` 委派至既有 `data.stage_tsv.read_stage_tsv`；保留逗號預設、指定分隔字元、UTF-8、無 header、QUOTE_NONE、反斜線 escape、pandas 回傳與例外，quotechar 改為跨版本非引用設定 None。既有測試檔新增 recorder、例外及真實私有 pandas roundtrip；不合併其他 provider、不新增工具。正式 Hosted CI／Codex Review 待驗，BL-001 In Progress；未做 Windows 實機或 WorkPool 驗收。
+
+
 - 已將 `DatasetConverter.df_utils.dfToTSV(df, OutputFN)` 與 `BertScript.df_utils.dfToTSV(df, OutputFN)` 的**相同** stage-local TSV 格式規則收斂到 `text_category_profiler.data.stage_tsv.write_stage_tsv`，保留兩個呼叫端既有 API、錯誤傳遞與 UTF-8／TAB／無 header/index 的格式語意；對應 characterization + optional pandas bytes regression。**不**將含 `multicoreJob.ComputeNProcess` 的 canonical `text_category_profiler.data.df_utils.dfToTSV` 合併，亦未變更 WorkPool、模型或 GUI。
 - 這是 `df_utils` 去重的**有限批次**；仍有其他版本與外部 callers 未驗證，以上 Phase 0 的全家族項目維持 `[ ]`。實機部署、資料流程及 GPU acceptance 不在 Hosted 測試範圍；部署候選摘要見 `docs/release-prep/bl001-stage-local-tsv.md`。
 
