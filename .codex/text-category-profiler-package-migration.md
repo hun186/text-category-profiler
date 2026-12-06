@@ -134,7 +134,10 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
-- **2026-12-06 path/grouping candidate:** 兩份相同 `PathSEP` 與 `RemoveIlleagalCharForFileNameForLatex` 由 legacy wrapper 延遲委派既有 `core/utilities_path.py`，保持名稱/簽名；兩份相同 `SplitList`、`removekey` 集中既有 `core/collection_utils.py`。保留分隔符優先順序、檔名替換、切分/空片段/例外與 dict 淺複製；不碰不同的 MKDIR、fileNameNormalizer、basename 與 MP Launcher。新增兩項回歸測試（path provider 隔離 AST fixture，非整模組實機 import）；無新增 module/workflow，Hosted CI/Review 待驗。外部 reflection/pickle 仍未驗證。
+- **2026-12-06 legacy text/sort candidate:** `LinkFillerOld` 三份、`CapWords` (DatasetConverter/core) 兩份、`atoi`/`natural_keys` 各兩份及 `ShowStepCostTime` 兩份收斂至既有 text.pattern_matching/core.collection_utils/core.timing；保留 BertScript 不同的 CapWords 及所有新版 LinkFiller。刻意保留舊 URL 行為（包括 ../ 的非標準拼接），不視為 URL 正規化或安全修正；保留自然排序、大小寫、clock provider 與 log 格式。兩項既有 suite regression；不新增模組/workflow。re-export 的 __module__ 及 provider globals monkeypatch 相容性未外部實測。初版 21/23 Hosted CI、26/31 checks、Review CLEAN，BL-002 parser fixture 依賴 canonical CapWords AST 定義。修正為 legacy/canonical 保留同簽名 wrapper、委派共用函式，原 BL-002 parser 與整合 startup 驗收測試不改，新增 wrapper delegate 測試。修正後 Hosted CI/Review 待驗。
+
+
+- **2026-12-06 path/grouping (#431 merged):** 兩份相同 `PathSEP` 與 `RemoveIlleagalCharForFileNameForLatex` 由 legacy wrapper 延遲委派既有 `core/utilities_path.py`，保持名稱/簽名；兩份相同 `SplitList`、`removekey` 集中既有 `core/collection_utils.py`。保留分隔符優先順序、檔名替換、切分/空片段/例外與 dict 淺複製；不碰不同的 MKDIR、fileNameNormalizer、basename 與 MP Launcher。新增兩項回歸測試（path provider 隔離 AST fixture，非整模組實機 import）；無新增 module/workflow；exact-head 23/23 Hosted CI、31/31 checks、Review CLEAN、2137 tests (2051 PASS, 86 SKIP)，squash merge ae82c0746a3093263070df09638b02c03ab6d1c0。外部 reflection/pickle 仍未驗證。
 
 
 - **2026-12-06 pattern matching (#430 merged):** 兩個 stage utilities 與 canonical TextProcessor_utils 的 `CheckStringWithPatterns`、`CheckStringWithRePatterns` 完全相同，集中至僅 stdlib `re` 的 `text/pattern_matching.py`。維持舊 import 名稱、簽名、first-match 與 regex match 非 search、原例外語意。re-export __module__ 改變，外部 introspection/pickle 或替換 provider.re 的非標準呼叫未實機驗證。既有 suite 新增兩項測試、ownership 82 tracked/69 canonical/13 legacy、canonical modules 55；exact-head 23/23 Hosted CI、25/25 checks、Review CLEAN、2135 tests (2049 PASS, 86 SKIP)，squash merge 1cea7254a6c147f10906231e524fc197b8ea2321。

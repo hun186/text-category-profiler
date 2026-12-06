@@ -374,5 +374,77 @@ class SharedPathAndGroupingTests(unittest.TestCase):
                     api["removekey"](original, "missing")
 
 
+class SharedLegacyTextAndSortTests(unittest.TestCase):
+    def exports(self, path, clock=None):
+        import ast
+        tree = ast.parse((ROOT / path).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body if (
+            isinstance(node, ast.ImportFrom)
+            and node.module in ("text_category_profiler.text.pattern_matching",
+                                "text_category_profiler.core.collection_utils")
+        ) or (
+            isinstance(node, ast.FunctionDef)
+            and node.name in ("CapWords", "ShowStepCostTime")
+        )]
+        scope = {"time": clock}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), path, "exec"), scope)
+        return scope
+
+    def test_legacy_url_and_capitalization_contract(self):
+        from text_category_profiler.text import pattern_matching as shared
+        base = "https://example.org/a/page#old"
+        cases = (("./b", "https://example.org/a/b"),
+                 ("../b", "https://example.org/a./b"),
+                 ("/b", "https://example.org/b"),
+                 ("#new#extra", "https://example.org/a/page#new"),
+                 ("b", "https://example.org/b"),
+                 ("https://other.org/b", "https://other.org/b"))
+        for path in FAMILIES["utilities"]:
+            with self.subTest(path=path):
+                api = self.exports(path)
+                self.assertIs(api["LinkFillerOld"], shared.LinkFillerOld)
+                for link, expected in cases:
+                    self.assertEqual(api["LinkFillerOld"](Link=link, CtrlPath=base),
+                                     expected)
+                if path == "BertScript/utilities.py":
+                    self.assertEqual(api["CapWords"]("and"), "And")
+                    with self.assertRaises(TypeError):
+                        api["CapWords"]("and", ignorePreposition=False)
+                else:
+                    from unittest.mock import patch
+                    with patch.object(shared, "CapWords", return_value="delegate") as call:
+                        self.assertEqual(api["CapWords"]("and"), "delegate")
+                        call.assert_called_once_with("and", ignorePreposition=True)
+                    self.assertEqual(api["CapWords"]("and"), "and")
+                    self.assertEqual(api["CapWords"]("and", ignorePreposition=False), "And")
+                    self.assertEqual(api["CapWords"]("  中文  aBC  "), "中文 ABC")
+
+    def test_natural_sort_and_step_cost_contract(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import Mock
+        from text_category_profiler.core import collection_utils as shared
+        clock = Mock()
+        clock.time.return_value = 15.25
+        for path in ("DatasetConverter/old_utilities.py",
+                     "text_category_profiler/core/utilities.py"):
+            with self.subTest(path=path):
+                api = self.exports(path, clock)
+                self.assertIs(api["atoi"], shared.atoi)
+                self.assertIs(api["natural_keys"], shared.natural_keys)
+                self.assertEqual(sorted(["項目10", "項目2", "項目1"],
+                                        key=api["natural_keys"]),
+                                 ["項目1", "項目2", "項目10"])
+                self.assertEqual(api["atoi"]("002"), 2)
+                self.assertEqual(api["atoi"]("abc"), "abc")
+                with self.assertRaises(ValueError):
+                    api["atoi"]("²")
+                out = StringIO()
+                with redirect_stdout(out):
+                    result = api["ShowStepCostTime"](10, JobName="分類")
+                self.assertIsNone(result)
+                self.assertEqual(out.getvalue(), "It cost 5.2500 seconds for this job 分類\n")
+
+
 if __name__ == "__main__":
     unittest.main()

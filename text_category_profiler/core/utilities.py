@@ -414,15 +414,8 @@ class ListCutPicker:
         return res
     
 def CapWords(s, ignorePreposition = True):
-    #print("CapWords", s)
-    if all([ignorePreposition,
-            s in ["and","of","to","on","above","below","under",
-                  "at","a","an","the"],
-            ]):
-        return s
-    else:
-        lst = [word[0].upper() + word[1:] for word in s.split()]
-        return " ".join(lst)
+    from text_category_profiler.text.pattern_matching import CapWords as shared
+    return shared(s, ignorePreposition=ignorePreposition)
         
 
 
@@ -514,8 +507,8 @@ def ShowElapsedTime(start_time=None):
     
     
 def ShowStepCostTime(start_time, JobName = ""):
-    elapsed_time = time.time() - start_time
-    print("It cost {:.4f} seconds for this job {}".format(elapsed_time, JobName)) 
+    from text_category_profiler.core.timing import show_step_cost_time
+    return show_step_cost_time(start_time, JobName, time)
 
 
 def countdown_pause(seconds):
@@ -789,19 +782,7 @@ def LinkFiller(Link, CtrlPath, SpecLinkFiller=None):
             Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def BackUp(FileName):
     if "." in FileName:
@@ -910,8 +891,7 @@ def split_text_by_line_and_length(text, max_length):
 
     return chunks
 
-def atoi(text):
-    return int(text) if text.isdigit() else text
+from text_category_profiler.core.collection_utils import atoi
 
 def getLineOfMaxLen(strX):
     #NumberTypes = (types.IntType, types.LongType, types.FloatType, types.ComplexType)
@@ -927,13 +907,7 @@ def getLineOfMaxLen(strX):
     MaxLen = max(Lens)
     return [x for x in Lines if len(x) == MaxLen]
 
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
+from text_category_profiler.core.collection_utils import natural_keys
 
 from text_category_profiler.core.collection_utils import removekey
 
