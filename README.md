@@ -71,7 +71,9 @@ AI 代理人通常只提供來源與摘要，而不是可直接投入訓練的�
 python -m pip install -r requirements.txt
 ```
 
-> 注意：`tensorflow`、`torch`、`bitsandbytes` 等 ML 套件可能需要依作業系統、Python 版本、CUDA/GPU 驅動改用主機相容版本；若只執行文件或輕量功能測試，不一定需要完整模型 runtime。
+> 注意：`torch`、`bitsandbytes` 等 ML 套件可能需要依作業系統、Python 版本、CUDA/GPU 驅動改用主機相容版本；若只執行文件或輕量功能測試，不一定需要完整模型 runtime。
+
+正式模型僅支援 `PytorchMMBERT`（預設）、`PytorchXLM`、`PytorchRBTL3`。TF15Bert 已退役，不需為正式流程安裝 TensorFlow。請使用根目錄 `requirements.txt`，舊 `BertScript/requirements.txt` 已移除。歷史 TensorFlow 研究資料或獨立部署快照不在此支援範圍內；既有本機模型、資料及安裝環境不會因更新程式而自動刪除或解除安裝。
 
 ### 執行
 

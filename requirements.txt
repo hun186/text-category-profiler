@@ -4,7 +4,7 @@
 # packaged application.  The list below captures the common dependencies used by
 # the root pipeline, DatasetConverter, ClassesTree, BertScript result analysis,
 # and the lightweight functional tests.  Model-specific backends are listed in a
-# separate optional section because exact CUDA/PyTorch/TensorFlow combinations
+# separate optional section because exact CUDA/PyTorch combinations
 # depend on the host machine.
 
 # Core data processing
@@ -56,7 +56,6 @@ sqlalchemy
 
 # ML / NLP runtime used by BertScript transformer flows.
 # Install host-appropriate builds when GPU/CUDA constraints are known.
-tensorflow>=1.11.0
 torch
 transformers==4.48.0
 accelerate>=0.26.0
