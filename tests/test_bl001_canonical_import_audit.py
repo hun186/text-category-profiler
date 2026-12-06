@@ -167,10 +167,10 @@ class CanonicalImportEvidenceTests(unittest.TestCase):
     def test_full_audit_tracks_every_canonical_module_even_without_import(self):
         data = audit(ROOT, ["BertScript/Test_result_Vis.py"])
         self.assertEqual(data["summary"]["canonical_modules"], 52)
-        self.assertEqual(len(data["module_evidence"]), 51)
+        self.assertEqual(len(data["module_evidence"]), 52)
         self.assertEqual(
             sum(x["has_explicit_scoped_qualified_import"] for x in data["module_evidence"])
-            + data["summary"]["modules_without_scoped_import_syntax"], 51
+            + data["summary"]["modules_without_scoped_import_syntax"], 52
         )
         self.assertFalse(data["external_callers_verified"])
 
