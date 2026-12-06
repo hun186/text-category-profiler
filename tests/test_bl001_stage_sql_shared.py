@@ -414,56 +414,63 @@ class StageSQLiteReaderTests(unittest.TestCase):
                         self.assertEqual(events, ["connect", "close"])
 
 
-class CommittedSQLiteDiscoveryTests(unittest.TestCase):
-    def test_implicit_read_excludes_both_writers_candidates_without_deleting(self):
+class SampleSrcReadBoundaryTests(unittest.TestCase):
+    def test_dataset_and_result_call_sites_select_sample_src_on_private_database(self):
         try:
             import pandas as pd
         except ImportError:
             self.skipTest("Optional pandas integration not available")
-        from text_category_profiler.data.stage_sql import discover_committed_tables
-        canonical = "text_category_profiler/data/df_utils.py"
-        source = ast.parse((ROOT / canonical).read_text(encoding="utf-8-sig"))
-        nodes = [n for n in source.body if isinstance(n, ast.FunctionDef)
-                 and n.name in ("dfFromSQLite3", "dfFromSQLite3_old")]
-        self.assertEqual(len(nodes), 2)
-        env = {"lite": sqlite3, "pd": pd}
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), canonical, "exec"), env)
-        stage = StageSQLiteReaderTests()
-        readers = [(path, stage.reader(path, sqlite3.connect, pd)) for path in STAGES]
-        readers.extend((name, env[name]) for name in
-                       ("dfFromSQLite3", "dfFromSQLite3_old"))
-        staged = "__bl001_stage_" + "a" * 32
-        canonical_candidate = "__bl001_canonical_" + "b" * 32
-        ordinary = "__bl001_stage_notes"
-        with tempfile.TemporaryDirectory(prefix="bl001-discovery-") as tmp:
+        import copy
+
+        expected = {
+            "BertScript/CombineTestResult.py": 1,
+            "BertScript/Test_result_Vis.py": 5,
+            "text_category_profiler/pipeline/DataConverter_utils.py": 1,
+        }
+        provider = ast.parse((ROOT / "text_category_profiler/data/df_utils.py")
+                             .read_text(encoding="utf-8-sig"))
+        definition = next(n for n in provider.body if isinstance(n, ast.FunctionDef)
+                          and n.name == "dfFromSQLite3")
+        namespace = {"lite": sqlite3, "pd": pd}
+        exec(compile(ast.Module(body=[definition], type_ignores=[]),
+                     "canonical_reader", "exec"), namespace)
+        reader = namespace["dfFromSQLite3"]
+        with tempfile.TemporaryDirectory(prefix="sample-src-boundary-") as tmp:
             path = Path(tmp) / "private.sqlite3"
+            names = ("sampleSrc", "__bl001_stage_" + "a" * 32,
+                     "__bl001_canonical_" + "b" * 32, "ordinary")
             with closing(sqlite3.connect(path)) as conn:
-                for name, value in (("sampleSrc", "committed"),
-                                    (staged, "incomplete-stage"),
-                                    (ordinary, "ordinary"),
-                                    (canonical_candidate, "incomplete-canonical"),
-                                    ("other", "other-committed")):
+                for name in names:
                     conn.execute(f'CREATE TABLE "{name}" (text TEXT)')
-                    conn.execute(f'INSERT INTO "{name}" VALUES (?)', (value,))
+                    conn.execute(f'INSERT INTO "{name}" VALUES (?)', (name,))
                 conn.commit()
-                self.assertEqual(discover_committed_tables(conn),
-                                 ["sampleSrc", ordinary, "other"])
             original = path.read_bytes()
-            for provider, read in readers:
-                with self.subTest(provider=provider):
-                    frame = read(path)
-                    self.assertEqual(frame["text"].tolist(),
-                                     ["committed", "ordinary", "other-committed"])
-                    self.assertEqual(read(path, staged)["text"].tolist(),
-                                     ["incomplete-stage"])
-                    self.assertEqual(read(path, canonical_candidate)["text"].tolist(),
-                                     ["incomplete-canonical"])
+            for filename, count in expected.items():
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8-sig"))
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name)
+                         and n.func.id == "dfFromSQLite3"
+                         and (filename != "text_category_profiler/pipeline/DataConverter_utils.py"
+                              or (n.args and isinstance(n.args[0], ast.Attribute)
+                                  and n.args[0].attr == "DFPSQL"))]
+                self.assertEqual(len(calls), count, filename)
+                for call in calls:
+                    with self.subTest(filename=filename, line=call.lineno):
+                        self.assertEqual(len(call.args), 1)
+                        self.assertEqual(len(call.keywords), 1)
+                        self.assertEqual(call.keywords[0].arg, "tableList")
+                        self.assertEqual(ast.literal_eval(call.keywords[0].value), "sampleSrc")
+                        expr = copy.deepcopy(call)
+                        expr.args = [ast.Constant(str(path))]
+                        result = eval(compile(ast.fix_missing_locations(ast.Expression(expr)),
+                                              filename, "eval"),
+                                      {"dfFromSQLite3": reader})
+                        self.assertEqual(result["text"].tolist(), ["sampleSrc"])
+            # Generic read-all and explicit non-sample tables retain their contract.
+            self.assertEqual(reader(path)["text"].tolist(), list(names))
+            self.assertEqual(reader(path, tableList="ordinary")["text"].tolist(),
+                             ["ordinary"])
             self.assertEqual(path.read_bytes(), original)
-            with closing(sqlite3.connect(path)) as conn:
-                names = [row[0] for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table';")]
-                self.assertEqual(names, ["sampleSrc", staged, ordinary,
-                                         canonical_candidate, "other"])
 
 
 if __name__ == "__main__":

@@ -4,9 +4,9 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
-## 2026-12-06 SQLite implicit discovery candidate
+## 2026-12-06 SQLite sampleSrc explicit read boundary (#434 revised)
 
-#433 已合併 `5be608532437f567a192e955ae509ab883aca499`（exact-head 22/22 workflows、23/23 checks、Review CLEAN；2139 tests、86 SKIP；#432 postmerge 23/23）。本批查得 atomic Stage/canonical writers 的 `__bl001_stage_<uuidhex>` 與 `__bl001_canonical_<uuidhex>` 候選可能在中斷後保留，而三個 reader providers 的預設 table discovery 會讀取全部 table。私人 SQLite/pandas 2.2.3 fixture 已重現正式列及候選列混合；尚無正式 WorkPool 污染證據。僅在 implicit discovery 排除兩種精確小寫 32 hex 命名，保留其他資料表、順序、現有 projection/index policies、顯式表名與原有連線策略；不 DROP、清理、判定候選所有權或自動 recovery。現有 regression suite 增加兩 stage wrappers + canonical current/old reader 私人磁碟測試，檢查原 DB 位元組不變。無新增工具/模組。Hosted CI/Review 待驗，正式 WorkPool 仍 UNVERIFIED。
+Owner clarified normal dataset readers should consume sampleSrc only. Supersede initial #434 generic discovery filter: restore stage_sql.py and data/df_utils.py exactly to main; do not hide arbitrary tables from generic readers. Explicitly select sampleSrc in CombineTestResult test DB (1), Test_result_Vis known dfOutputer/summary output DB reads (5), RawAndPredictionMerger DFPreambleCols_df_ALL (1). Count DB producers use sampleCount_Main/FixedTest/Elasticsearch; preserve LoadDatasetCount generic reader, RAND metadata and externally supplied CZJ corpus title DB (not established sampleSrc-only). Stage 1 CZJ samples adapter and Stage 2 SQL already select sampleSrc. No table drops, writes, recovery or migration. Existing Stage 3 mock asserts explicit input table; add private SQLite AST-call regression using actual canonical reader, ordinary and both internal candidate names, with generic multi-table compatibility and unchanged bytes. CI/Review pending; no production contamination or real WorkPool acceptance claimed.
 
 ## 2026-12-06 架構收斂基準（main `4454c59842060df093fe9525e0f00d7c1e702d51`）
 

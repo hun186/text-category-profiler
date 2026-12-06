@@ -319,7 +319,7 @@ class RawAndPredictionMerger:
         #testResDict = dict(zip(testResdf.text,testResdf.pred_Type))
         textTitledf = dfFromSQLite3(self.CZJCorpusSQL)
         textTitleDict = dict(zip(textTitledf.text,textTitledf.title)) 
-        DFPdf = dfFromSQLite3(self.DFPSQL)
+        DFPdf = dfFromSQLite3(self.DFPSQL, tableList="sampleSrc")
         DFPdf.set_index("File",inplace=True)
         DFPDict = DFPdf.to_dict('index')
         for file in ApplyingFNList:

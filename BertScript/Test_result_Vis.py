@@ -1881,7 +1881,7 @@ def FilteredDF_update(
     #df =  pd.read_json(df_json, orient='split')
     DFPreambleColsFN = DF_OPTFN+".sql3"
     if os.path.isfile(DFPreambleColsFN):
-        df = dfFromSQLite3(DFPreambleColsFN)
+        df = dfFromSQLite3(DFPreambleColsFN, tableList="sampleSrc")
     else:
         df =  pd.read_json(df_json, orient='split')
     
@@ -2019,7 +2019,7 @@ def ChunkDF_update(
     #df_json = df.to_json(date_format='iso', orient='split')
     FilteredPreambleColsFN = FilteredDF_OPTFN+".sql3"
     if os.path.isfile(FilteredPreambleColsFN):
-        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN)
+        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN, tableList="sampleSrc")
     else:
         FilteredDF =  pd.read_json(FilteredDF_json, orient='split')
 
@@ -2134,7 +2134,7 @@ def table_update(
     #df =  pd.read_json(df_json, orient='split')
     FilteredPreambleColsFN = FilteredDF_OPTFN+".sql3"
     if os.path.isfile(FilteredPreambleColsFN):
-        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN)
+        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN, tableList="sampleSrc")
     else:
         FilteredDF =  pd.read_json(FilteredDF_json, orient='split')
     #PartColDF =  pd.read_json(PartColDF_json, orient='split')
@@ -3479,7 +3479,7 @@ def _run_visualization_application(running_workspace, plan):
 
     if os.path.isfile(DF_ALL_PreambleColsFN) and loadPreComputed_DF_ALL:
         print("Found DFPreambleCols_df_ALL Files, loading.")
-        df = dfFromSQLite3(DF_ALL_PreambleColsFN)
+        df = dfFromSQLite3(DF_ALL_PreambleColsFN, tableList="sampleSrc")
         df['Date'] = df['Date'].apply(lambda x:"🌎"+x if len(x)>0 and not x.startswith("🌎") else x)
         print("Finish loading DFPreambleCols_df_ALL Files.")
     else:
@@ -3750,7 +3750,7 @@ def _run_visualization_application(running_workspace, plan):
             SumText = TSVTextAdapter(textReader(file).run())
             summary_updates.append((SumText, FN))
         write_summary_updates(DF_All_sql3File, summary_updates)
-        df = dfFromSQLite3(DF_All_sql3File)
+        df = dfFromSQLite3(DF_All_sql3File, tableList="sampleSrc")
 
 
 def _start_visualization_server(plan):

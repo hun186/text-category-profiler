@@ -41,7 +41,7 @@ class ResultCombinationStageTests(unittest.TestCase):
              patch.object(CombineTestResult, "OSWALK", side_effect=lambda root, FNrePat: lookups.append(("glob", root, FNrePat)) or ["source.sql3"]), \
              patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
              patch.object(CombineTestResult.LabelListLoader, "proc", side_effect=lambda path: lookups.append(("label", path)) or ["label"]), \
-             patch.object(CombineTestResult, "dfFromSQLite3", side_effect=lambda path: lookups.append(("test", path)) or MagicMock(columns=[])), \
+             patch.object(CombineTestResult, "dfFromSQLite3", side_effect=lambda path, tableList: lookups.append(("test", path, tableList)) or MagicMock(columns=[])), \
              patch.object(CombineTestResult, "WaitUntilFileIsStable", side_effect=lambda path: lookups.append(("result", path))), \
              patch.object(CombineTestResult.pd, "read_csv", side_effect=RuntimeError("stop after input resolution")):
             with self.assertRaisesRegex(RuntimeError, "stop after input resolution"):
@@ -51,7 +51,7 @@ class ResultCombinationStageTests(unittest.TestCase):
         self.assertEqual(lookups, [
             ("glob", os.path.join(running, "datasetDB"), "CUSTOM_DB_PATTERN"),
             ("label", os.path.join(running, "custom-labels.txt")),
-            ("test", os.path.join(running, "custom-test.sql3")),
+            ("test", os.path.join(running, "custom-test.sql3"), "sampleSrc"),
             ("result", os.path.join(running, "custom-results.tsv")),
         ])
 
