@@ -67,6 +67,11 @@ EXPECTED_ACTIONS = [
     ("BertDatasetSubDirExt", ("-BertDataDirExt", "--BertDatasetSubDirExt"), ""),
     ("TopicTreeDir", ("-TopicTreeDir", "--TopicTreeDir"), ""),
     ("TopicTreeFiles", ("-TopicTreeFiles", "--TopicTreeFiles"), "TopicTree.csv,TopicTree_AK4.csv"),
+    ("TaxonomyLoadMode", ("--TaxonomyLoadMode",), "LocalOnly"),
+    ("AutoCollectorSnapshotDir", ("--AutoCollectorSnapshotDir",), ""),
+    ("AutoCollectorSnapshotId", ("--AutoCollectorSnapshotId",), ""),
+    ("AutoCollectorVersionId", ("--AutoCollectorVersionId",), ""),
+    ("PreparedTaxonomy", ("--PreparedTaxonomy",), False),
     ("RemoveBertDataDir", ("-RMBertData", "--RemoveBertDataDir"), False),
     ("modelDir", ("-mdlDir", "--modelDir"), ""),
     ("MaxSeqLength", ("-MaxSeqLen", "--MaxSeqLength"), 180),
@@ -129,6 +134,23 @@ class ClassifierCliContractTests(unittest.TestCase):
 
     def test_canonical_aliases_and_defaults_are_stable(self):
         self.assertEqual(EXPECTED_ACTIONS, self._action_table())
+
+    def test_prepared_taxonomy_internal_handoff_defaults_off(self):
+        self.assertFalse(self.module.ClassfierOptionParser([]).PreparedTaxonomy)
+        self.assertTrue(self.module.ClassfierOptionParser(["--PreparedTaxonomy", "true"]).PreparedTaxonomy)
+
+    def test_root_taxonomy_options_not_forwarded_to_children(self):
+        args = self.module.ClassfierOptionParser([
+            "--TaxonomyLoadMode", "SmartMerge", "--AutoCollectorSnapshotDir", "snapshot",
+            "--AutoCollectorSnapshotId", "a"*64, "--AutoCollectorVersionId", "b"*64])
+        self.assertEqual(args.TaxonomyLoadMode, "SmartMerge")
+        forwarded = self.module.convert_to_args_str(args)
+        for option in ("TaxonomyLoadMode", "AutoCollectorSnapshotDir",
+                       "AutoCollectorSnapshotId", "AutoCollectorVersionId"):
+            self.assertNotIn("--" + option, forwarded)
+        self.assertEqual(self.module.ClassfierOptionParser([]).TaxonomyLoadMode, "LocalOnly")
+        with self.assertRaises(SystemExit):
+            self.module.ClassfierOptionParser(["--TaxonomyLoadMode", "invalid"])
 
     def test_train_disables_test(self):
         args = self.module.ClassfierOptionParser(["--train", "true", "--test", "true"])

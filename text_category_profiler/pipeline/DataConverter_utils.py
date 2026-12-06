@@ -27,6 +27,7 @@ from text_category_profiler.pipeline.TCF_utils import datasetDirOutputDirPickers
 
 from DatasetConverter.EXTConverter.ExtractionRule import ExtractionRuleDict
 from BertScript.class_table_metadata import load_class_table
+from text_category_profiler.pipeline.configuration import load_prepared_taxonomy
 
 ClassTable = load_class_table()
 
@@ -249,6 +250,7 @@ class RawAndPredictionMerger:
         self.testResSQL = os.path.join(self.AnnotRawDir,"test_results_verification.sql3")
         self.DFPSQL = os.path.join(self.AnnotRawDir,"DFPreambleCols_df_ALL.sql3")
         self.CZJCorpusSQL = os.path.join(self.AnnotRawDir,f"CZJ_CorpusFile_{args.task}_FixedTest.sql3")
+        self.ClassTable = ClassTable
         self.InfoScoreTable = self.GetInfoScoreTable()
     def show(self):
         print("self.AnnotRawDir is {}".format(self.AnnotRawDir))
@@ -256,8 +258,13 @@ class RawAndPredictionMerger:
         print("self.args is {}".format(self.args))
         
     def GetInfoScoreTable(self,):
-        TreeBaseFNList = ["TopicTree.csv","TopicTree_AK4.csv"]
-        tpcTree = LoadTree(TreeBaseFNList)
+        prepared = load_prepared_taxonomy(self.args, tree_loader=LoadTree,
+                                          class_loader=load_class_table)
+        if prepared is None:
+            TreeBaseFNList = ["TopicTree.csv","TopicTree_AK4.csv"]
+            tpcTree = LoadTree(TreeBaseFNList)
+        else:
+            tpcTree, self.ClassTable = prepared
         InfoScoreTable = BuildInfoScoreTable(tpcTree = tpcTree)
         return InfoScoreTable
     '''
@@ -279,7 +286,7 @@ class RawAndPredictionMerger:
             df[col] = df[col].fillna(value="")
         for col in ["Type","pred_Type"]:
             df[col+"_CT"] = df.apply(lambda x:GetCTOfLabel(
-                ClassTable=ClassTable,Label=x[col]),axis=1)
+                ClassTable=self.ClassTable,Label=x[col]),axis=1)
         return df
     '''
     def AppendAIResultWithDFP(self,df,DFPDict,textTitleDict):
@@ -302,7 +309,7 @@ class RawAndPredictionMerger:
             df[col] = df[col].apply(lambda x:re.sub("#T#","",x))
         for col in ["Type","pred_Type"]:
             df[col+"_CT"] = df.apply(lambda x:GetCTOfLabel(
-                ClassTable=ClassTable,Label=x[col]),axis=1)
+                ClassTable=self.ClassTable,Label=x[col]),axis=1)
         return df
     def proc(self,):
         #self.show()
@@ -346,7 +353,7 @@ class RawAndPredictionMerger:
             dfOutputer(df,OUTPUTMAIN,TSVTextAdapter=True,
                        OutputFormat = ["tsv","sql"],
                        ).run()
-        df_CLT = pd.DataFrame.from_dict(ClassTable, orient='index')
+        df_CLT = pd.DataFrame.from_dict(self.ClassTable, orient='index')
         #將df_CLT index名稱由index改成Type
         df_CLT.rename_axis("Type",inplace=True)
         #dfAppendToXLS(df_CLT,OutputFN=f"{OUTPUTMAIN}.xlsx")

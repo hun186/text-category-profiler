@@ -43,6 +43,12 @@ def _read_edges(file_tokens):
                 if edge not in seen:
                     seen.add(edge)
                     edges.append(edge)
+    return graph_from_edges(edges)
+
+
+def graph_from_edges(edges):
+    """Use already-loaded legacy endpoints for the prepared run."""
+    edges = tuple(dict.fromkeys(tuple(edge) for edge in edges))
     nodes = tuple(sorted({node for edge in edges for node in edge}))
     adjacency = defaultdict(list)
     for parent, child in edges:
@@ -62,14 +68,14 @@ def load_graph(files=TOPIC_FILES):
 
 def draw_graph(root="TW Affairs", depth=2, max_nodes=DEFAULT_MAX_NODES,
                *, full=False, existing_nodes=(), files=TOPIC_FILES,
-               metadata=None):
+               metadata=None, graph=None):
     """Return bounded Cytoscape elements only after an explicit user action.
 
     Non-full requests are directed breadth-first subtrees, optionally merging
     the previous view for deliberate expansion. Full graph is opt-in and has
     separate, explicit maximum node/edge guards.
     """
-    edges, nodes, adjacency = load_graph(files)
+    edges, nodes, adjacency = load_graph(files) if graph is None else graph
     if full:
         if len(nodes) > MAX_FULL_NODES or len(edges) > MAX_FULL_EDGES:
             raise GraphLimitError(

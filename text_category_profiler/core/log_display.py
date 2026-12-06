@@ -167,6 +167,10 @@ def _format_command_lines(parts, width=_WIDTH, indent="  "):
 def print_command(cmd, label="Command"):
     """Pretty-print a compact, copyable shell command."""
     _safe_print(colorize(label, "bold"))
+    if isinstance(cmd, (tuple, list)):
+        # Display literal argv as Python representations, not a shell command.
+        _safe_print(textwrap.indent("\n".join(repr(part) for part in cmd), "  "))
+        return
     try:
         parts = shlex.split(cmd)
         formatted = "\n".join(_format_command_lines(parts))

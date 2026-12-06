@@ -29,7 +29,7 @@ from text_category_profiler.core.log_display import stage_done
 from text_category_profiler.core.log_display import summarize_sequence
 from text_category_profiler.core.log_display import warning
 from text_category_profiler.pipeline.defaults import DEFAULT_MODEL_TYPE
-from text_category_profiler.pipeline.configuration import parse_trv_port
+from text_category_profiler.pipeline.configuration import parse_trv_port, ROOT_ONLY_TAXONOMY_OPTIONS
 from text_category_profiler.filesystem.no_replace import _handoff_rename_noreplace
 from text_category_profiler.filesystem.no_replace import _is_link_or_reparse
 
@@ -253,6 +253,18 @@ def ClassfierOptionParser(argv=None):
         "-TopicTreeFiles", "--TopicTreeFiles", help="Comma-separated topic tree CSV filenames or explicit paths.",
         type=str, default="TopicTree.csv,TopicTree_AK4.csv")
     parser.add_argument(
+        "--TaxonomyLoadMode", choices=("LocalOnly", "SmartMerge"), default="LocalOnly",
+        help="Load local taxonomy only, or integrate one committed Auto-Collector snapshot before Stage 1.")
+    parser.add_argument("--AutoCollectorSnapshotDir", default="", type=str,
+                        help="Explicit committed snapshot directory (SmartMerge only).")
+    parser.add_argument("--AutoCollectorSnapshotId", default="", type=str,
+                        help="Independently trusted snapshot identity (SmartMerge only).")
+    parser.add_argument("--AutoCollectorVersionId", default="", type=str,
+                        help="Independently trusted pair identity (SmartMerge only).")
+    parser.add_argument(
+        "--PreparedTaxonomy", help=argparse.SUPPRESS,
+        type=str2bool, default=False)
+    parser.add_argument(
         "-RMBertData", "--RemoveBertDataDir", help="Move the DFPreambleCols_df_ALL to backup and Remove BertDatasetDir after all finished.",
         type=str2bool, default=False)
     parser.add_argument(
@@ -470,7 +482,7 @@ def convert_to_args_str(args):
     args_str = ""
 
     for key in vars_args:
-        if key in {"doctor", "self_test", "require_cuda"}:
+        if key in {"doctor", "self_test", "require_cuda"} | ROOT_ONLY_TAXONOMY_OPTIONS:
             continue
         val = vars_args[key]
         if val != '':
