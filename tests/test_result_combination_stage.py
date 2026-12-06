@@ -55,6 +55,69 @@ class ResultCombinationStageTests(unittest.TestCase):
             ("result", os.path.join(running, "custom-results.tsv")),
         ])
 
+    def test_mismatched_result_counts_stop_before_mapping_output_and_handoff(self):
+        CombineTestResult = self._combine_module()
+        for model in ("TF15Bert", "PytorchMMBERT"):
+            for sample_count, prediction_count in ((2, 1), (1, 2), (2, 0), (0, 2)):
+                with self.subTest(model=model, samples=sample_count, predictions=prediction_count):
+                    samples = MagicMock(columns=["OutLabel", "text"], shape=(sample_count, 2))
+                    predictions = MagicMock(shape=(prediction_count, 1))
+                    logger = MagicMock()
+                    activate = MagicMock()
+                    handoff = MagicMock()
+                    with patch.object(CombineTestResult, "MPlogger", return_value=logger), \
+                         patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                         patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                         patch.object(CombineTestResult.LabelListLoader, "proc", return_value=["label"]), \
+                         patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples) as read, \
+                         patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                         patch.object(CombineTestResult.pd, "read_csv", return_value=predictions), \
+                         patch.object(CombineTestResult.pd, "DataFrame") as mapping, \
+                         patch.object(CombineTestResult, "parallel_apply") as source_lookup, \
+                         patch.object(CombineTestResult, "dfOutputer") as output:
+                        with self.assertRaisesRegex(ValueError, "RESULT_SAMPLE_COUNT_MISMATCH") as caught:
+                            run_result_combination_stage(
+                                self.plan(model), combine=CombineTestResult._combine_results,
+                                activate_rename=activate, success_handoff=handoff)
+                        self.assertIn(f"test samples {sample_count}", str(caught.exception))
+                        self.assertIn(f"result probability for test samples {prediction_count}",
+                                      str(caught.exception))
+                        self.assertTrue(any("not the same" in str(call)
+                                            for call in logger.logW.call_args_list))
+                        read.assert_called_once_with(
+                            os.path.join("/x_is_running_CombineTestResult", "test.sql3"),
+                            tableList="sampleSrc")
+                        mapping.assert_not_called()
+                        source_lookup.assert_not_called()
+                        output.assert_not_called()
+                        activate.assert_called_once_with(
+                            "/x_rdy_for_CombineTestResult", "/x_is_running_CombineTestResult")
+                        handoff.assert_not_called()
+
+    def test_equal_result_counts_continue_to_existing_mapping(self):
+        CombineTestResult = self._combine_module()
+        for model in ("TF15Bert", "PytorchMMBERT"):
+            with self.subTest(model=model):
+                samples = MagicMock(columns=["OutLabel", "text"], shape=(2, 2))
+                predictions = MagicMock(shape=(2, 1))
+                handoff = MagicMock()
+                with patch.object(CombineTestResult, "MPlogger", return_value=MagicMock()), \
+                     patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                     patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                     patch.object(CombineTestResult.LabelListLoader, "proc", return_value=["label"]), \
+                     patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples), \
+                     patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                     patch.object(CombineTestResult.pd, "read_csv", return_value=predictions), \
+                     patch.object(CombineTestResult, "PYTORCH_MODEL_TYPES", ["PytorchMMBERT"]), \
+                     patch.object(CombineTestResult.pd, "DataFrame",
+                                  side_effect=RuntimeError("mapping reached")) as mapping:
+                    with self.assertRaisesRegex(RuntimeError, "mapping reached"):
+                        run_result_combination_stage(
+                            self.plan(model), combine=CombineTestResult._combine_results,
+                            activate_rename=MagicMock(), success_handoff=handoff)
+                    mapping.assert_called_once()
+                    handoff.assert_not_called()
+
     def test_combine_entrypoint_routes_through_result_combination_stage_runner(self):
         calls = []
         fake_stage = type("Stage", (), {
