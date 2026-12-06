@@ -23,6 +23,7 @@ tqdm
 version-parser
 
 # Text and document helpers
+six  # Existing legacy WordPiece tokenizer Unicode compatibility
 beautifulsoup4
 html2text
 jieba
