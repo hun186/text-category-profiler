@@ -38,8 +38,8 @@
 | 面向 | 目前狀態 | 證據位置 |
 | --- | --- | --- |
 | 主要語言 | Python | `TCFMain.py`, `DatasetConverter/*.py`, `BertScript/*.py` |
-| Framework / runtime | Python 腳本；BERTScript requirements 宣告 TensorFlow >= 1.11.0；視覺化腳本使用 Dash/Plotly 線索 | `BertScript/requirements.txt`, `BertScript/Test_result_Vis.py` |
-| 套件與 lockfile | 根目錄 `requirements.txt` 列出目前盤點的共用 runtime/test 需求；子目錄 `BertScript/requirements.txt` 保留 TensorFlow 線索；尚無 lockfile | `requirements.txt`, `BertScript/requirements.txt` |
+| Framework / runtime | Python、PyTorch／Transformers；PytorchMMBERT（預設）、PytorchXLM、PytorchRBTL3；Dash/Plotly。TF15Bert 已退役 | `requirements.txt`, `BertScript/classifier_stage.py`, `BertScript/Test_result_Vis.py` |
+| 套件與 lockfile | 根目錄 `requirements.txt` 為正式共用 runtime/test 依賴；#441 移除直接 TensorFlow 需求及舊 BertScript 專用 manifest；尚無 lockfile | `requirements.txt` |
 | 儲存與外部服務 | SQLite 中間資料、工作池檔案系統；部分 Elasticsearch 匯入／設定腳本存在但非根流程必然需求 | `BertScript/RunClassfier.py`, `DatasetConverter/elasticsearch/`, `text_category_profiler/ES_ingest_txt_to_es.py` |
 | 支援平台 | 待確認；程式含 Windows 與 Linux 路徑／平台分支 | `TCFMain.py`, `TCF_Params/TCFParameters.py` |
 
@@ -72,7 +72,7 @@
 1. 可執行 Python 入口與 import/call graph：`TCFMain.py`, `DatasetConverter/DataConverter.py`, `BertScript/RunClassfier.py`。
 2. CLI parser：`text_category_profiler/pipeline/TCF_utils.py` 的 `ClassfierOptionParser()`。
 3. 流程常數與預設路徑：`TCF_Params/TCFParameters.py`。
-4. 子目錄 manifest：`BertScript/requirements.txt`。
+4. 正式 runtime manifest：根 `requirements.txt`。
 5. 根 README 只作 current user-facing summary；若與程式碼衝突，以程式碼與設定為準。
 
 ## 資料、模型與產物邊界
@@ -86,7 +86,7 @@
 
 | 系統／專案 | 本專案依賴方式 | 交接契約 | 可用性／限制 |
 | --- | --- | --- | --- |
-| TensorFlow BERT runtime | `BertScript` requirements 與分類腳本 | 模型 checkpoint、vocab、TSV dataset | 版本與安裝流程待確認 |
+| PyTorch／Transformers runtime | 根 `requirements.txt` 與分類腳本 | 模型 checkpoint、vocab、TSV dataset | GPU／CUDA 與正式 WorkPool 驗收仍待完成 |
 | Elasticsearch | 匯入工具／設定樣本線索 | index、bulk ingestion 參數 | 非根流程必然需求；服務可用性待確認 |
 | 工作池檔案系統 | `TCFMain.py` 與參數使用任務目錄 | workID directory、dataset/output files | 真實路徑與資料規則待確認 |
 
