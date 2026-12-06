@@ -4,7 +4,15 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
-## 2026-12-06 TF15Bert retirement — remaining model code and local tokenizers candidate
+## 2026-12-06 TF15Bert retirement — runtime dependency candidate
+
+Initial HEAD `a04893d7ce2512aa2557e5b889ebf966f4c14200` failed full discovery run 47633060578 (2148 tests, one failure, 86 skips): existing project-docs contract still required `tensorflow>=1.11.0`. Formal Codex P2 finding r4816103691 identified the same conflict. Replace only obsolete required backend with torch, retain other core dependency assertions, and assert three supported model names plus retirement notice in README. Existing independent TensorFlow-absence and scoped direct-import tests remain unchanged. No test skip or lowered gate. Revised candidate requires fresh full CI and Review.
+
+Following #440, remove the root direct tensorflow requirement and the obsolete TensorFlow-only BertScript requirements manifest; use root requirements for supported PyTorch installation. Update root README and existing Stage 2 CI test label. Keep six (retained local WordPiece), PyTorch/Transformers, and USE_TF=0 isolation for hosts with incompatible pre-existing TF installations. Extend existing runtime dependency tests to reject TF manifest declarations and direct TF/TF Hub/Transformers TF imports in scoped first-party Python paths. This is a pending CI source audit, not proof about all dynamic imports, external trust_remote_code models, standalone historical notebooks, bundled vendor demos or deployment snapshots. No uninstallation, deletion of operator model/data or real GPU/WorkPool acceptance. No new module or workflow. Exact-head Hosted CI and formal Code Review pending.
+
+## 2026-12-06 TF15Bert retirement — remaining model code and local tokenizers (#440 merged)
+
+Corrected exact-head `8accf5f7296f6d8df94aa39b46c1cca8534d922a`: 26/26 workflows, 28/28 checks, Review CLEAN; retained upstream tokenizer 9/9 PASS and full discovery 2146 tests (2060 PASS, 86 SKIP) in run 47632511136. Merged `d0024b76728cfff7811f7de373b4366d03f1bd38`. No real model or WorkPool acceptance.
 
 Initial candidate `c49b095204910e9fd9deb7f1a92287f89e4fd487` received CLEAN Code Review but fresh lightweight discovery run 47631657336 failed with two subtest import errors (`ModuleNotFoundError: six`), 2145 tests / 86 skips. Do not merge failed candidate. The retained WordPiece modules already use six; declare that existing dependency in root requirements and the lightweight CI install instead of removing Unicode compatibility or mocking six. Add dependency contract coverage and explicitly run the converted upstream tokenizer suite in the existing workflow. No new workflow, no weakened checks, TensorFlow still excluded from lightweight CI. Revised HEAD requires fresh CI and Review; root TensorFlow manifest removal remains pending.
 
