@@ -429,8 +429,8 @@ def CapWords(s, ignorePreposition = True):
 
 
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
-    #return datetime.datetime.now().strftime(format=FMT)
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 def timeRelative(
         start=timeNow(),
         inputFMT = "%Y%m%d%H%M%S",
@@ -887,8 +887,7 @@ def removeStrSuffix(inpStr, suffix):
 def wrap(s, w, pieceUBD = math.inf):
     return [s[i:i + w] for i in range(0, min(len(s),pieceUBD*w), w)]
 
-def OffsetWrap(s, StartOffset, ChunkUnit):
-    return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+from text_category_profiler.core.collection_utils import OffsetWrap
 
 def split_text_by_line_and_length(text, max_length):
     """

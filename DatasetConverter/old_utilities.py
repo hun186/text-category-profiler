@@ -250,7 +250,8 @@ def CapWords(s, ignorePreposition = True):
 
 
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 
 def getFileModTime(file):
     fname = pathlib.Path(file)
@@ -261,8 +262,8 @@ def getFileModTime(file):
     return result
 
 def ShowElapsedTime(start_time):
-    elapsed_time = time.time() - start_time
-    print("It has been passed for {:.4f} seconds".format(elapsed_time))
+    from text_category_profiler.core.timing import show_legacy_elapsed_time
+    return show_legacy_elapsed_time(start_time, time)
     
 def ShowStepCostTime(start_time, JobName = ""):
     elapsed_time = time.time() - start_time
@@ -451,11 +452,9 @@ def hash(data, method="sha512"):
     from text_category_profiler.core.hashing import digest
     return digest(data, method, hashlib)
 
-def wrap(s, w):
-    return [s[i:i + w] for i in range(0, len(s), w)]
+from text_category_profiler.core.collection_utils import wrap
 
-def OffsetWrap(s, StartOffset, ChunkUnit):
-    return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+from text_category_profiler.core.collection_utils import OffsetWrap
 
 def atoi(text):
     return int(text) if text.isdigit() else text

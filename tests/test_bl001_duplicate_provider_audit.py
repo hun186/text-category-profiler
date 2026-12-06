@@ -190,5 +190,76 @@ class SharedHashContractTests(unittest.TestCase):
                 shared.assert_called_once_with("abc", "sha256", hashlib)
 
 
+class SharedTimingAndSliceTests(unittest.TestCase):
+    def exports(self, provider, clock):
+        import ast
+        import math
+        tree = ast.parse((ROOT / provider).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body if (
+            isinstance(node, ast.FunctionDef)
+            and node.name in ("timeNow", "ShowElapsedTime", "wrap", "OffsetWrap")
+        ) or (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "text_category_profiler.core.collection_utils"
+        )]
+        scope = {"time": clock, "math": math}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), provider, "exec"),
+             scope)
+        return scope
+
+    def test_time_format_and_distinct_elapsed_contracts(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import Mock
+        clock = Mock()
+        clock.localtime.return_value = "local"
+        clock.strftime.return_value = "stamp"
+        clock.time.return_value = 15.25
+        for provider in FAMILIES["utilities"]:
+            with self.subTest(provider=provider):
+                api = self.exports(provider, clock)
+                self.assertEqual(api["timeNow"](), "stamp")
+                clock.strftime.assert_called_with("%Y%m%d%H%M%S", "local")
+                self.assertEqual(api["timeNow"](FMT="%H:%M"), "stamp")
+                clock.strftime.assert_called_with("%H:%M", "local")
+                out = StringIO()
+                with redirect_stdout(out):
+                    result = api["ShowElapsedTime"](10)
+                if provider.startswith("text_category_profiler/"):
+                    self.assertEqual(result, 5.25)
+                    self.assertEqual(out.getvalue(), "Elapsed time · 5.25 seconds\n")
+                    self.assertIsNone(api["ShowElapsedTime"]())
+                else:
+                    self.assertIsNone(result)
+                    self.assertEqual(out.getvalue(), "It has been passed for 5.2500 seconds\n")
+                    with self.assertRaises(TypeError):
+                        api["ShowElapsedTime"]()
+
+    def test_slice_semantics_and_shared_implementations(self):
+        from text_category_profiler.core import collection_utils as shared
+        for provider in FAMILIES["utilities"]:
+            with self.subTest(provider=provider):
+                api = self.exports(provider, None)
+                self.assertIs(api["OffsetWrap"], shared.OffsetWrap)
+                self.assertEqual(api["OffsetWrap"]("甲乙丙丁戊", 2, 3),
+                                 ["甲乙丙", "丙丁戊", "戊"])
+                self.assertEqual(api["OffsetWrap"]([1, 2, 3], 1, 2),
+                                 [[1, 2], [2, 3], [3]])
+                self.assertEqual(api["OffsetWrap"]("abc", -1, 2), [])
+                with self.assertRaises(ValueError):
+                    api["OffsetWrap"]("abc", 0, 2)
+                self.assertEqual(api["wrap"]("甲乙丙丁戊", 2), ["甲乙", "丙丁", "戊"])
+                self.assertEqual(api["wrap"]("", 2), [])
+                with self.assertRaises(ValueError):
+                    api["wrap"]("abc", 0)
+                if provider.startswith("text_category_profiler/"):
+                    self.assertEqual(api["wrap"]("abcdef", 2, pieceUBD=1), ["ab"])
+                else:
+                    self.assertIs(api["wrap"], shared.wrap)
+                    self.assertEqual(api["wrap"]("abc", -1), [])
+                    with self.assertRaises(TypeError):
+                        api["wrap"]("abc", 2, pieceUBD=1)
+
+
 if __name__ == "__main__":
     unittest.main()
