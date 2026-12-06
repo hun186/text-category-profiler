@@ -134,7 +134,10 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
-- **2026-12-06 Stage-local SQLite reader candidate:** 兩份相同 `dfFromSQLite3` 收斂至既有 `data.stage_sql.read_stage_sql`，維持 table/column 選擇、查詢順序、原始 index、既有連線模式及可信內部 SQL fragment 語意，新增失敗時關閉連線。兩個新測試覆蓋私有磁碟 SQLite、投影、順序、保留 index、空表選擇、無資料變更、缺表與 discovery/欄位錯誤收尾。未合併含 distinct/where/orderBy/limit 的 canonical reader，不宣稱不可信 SQL 安全；Hosted CI/Review 待驗。
+- **2026-12-06 collection helper candidate:** 三個 utilities provider 的 `UniqueList`、`ListCap` 及 BertScript/core 的 `ListDiff` 原始實作相同，集中至 dependency-free `core/collection_utils.py`，保留既有名稱、參數和順序/集合行為，DatasetConverter 有額外 print 的 ListDiff 不變。既有 import 可繼續使用，函式 __module__ 轉為共用模組；外部 introspection/pickling 相容未做實機驗證。新增必要 ownership entry 與精確計數調整、既有 regression suite 加兩項行為測試。不新增管理工具，Hosted CI/Review 待驗。
+
+
+- **2026-12-06 Stage-local SQLite reader (#426 merged):** 兩份相同 `dfFromSQLite3` 收斂至既有 `data.stage_sql.read_stage_sql`，維持 table/column 選擇、查詢順序、原始 index、既有連線模式及可信內部 SQL fragment 語意，新增失敗時關閉連線。兩個新測試覆蓋私有磁碟 SQLite、投影、順序、保留 index、空表選擇、無資料變更、缺表與 discovery/欄位錯誤收尾。未合併含 distinct/where/orderBy/limit 的 canonical reader，不宣稱不可信 SQL 安全；exact-head 23/23 Hosted CI、27/27 checks、正式 Review CLEAN，四組相容矩陣各 65/65（新增二項均 PASS），已合併 216790c3df69df871f49941932aab218700601ef，合併後 CI 另行確認。
 
 
 - **2026-12-06 Stage-local TSV reader (#425 merged):** 兩份相同 `TSVtodf(InputCSV, sep=',')` 委派至既有 `data.stage_tsv.read_stage_tsv`；保留逗號預設、指定分隔字元、UTF-8、無 header、QUOTE_NONE、反斜線 escape、pandas 回傳與例外，quotechar 改為跨版本非引用設定 None。既有測試檔新增 recorder、例外及真實私有 pandas roundtrip；不合併其他 provider、不新增工具。已查 exact-head 23/23 Hosted CI、27/27 checks、正式 Codex Review CLEAN、四組 pandas 平台矩陣各 63/63（新增三項皆 PASS），squash merge ef90a102b3dc12a9a4daa7d7754e55f15d526b09。BL-001 In Progress；未做 Windows 實機或 WorkPool 驗收。

@@ -99,5 +99,55 @@ class DuplicateProviderEvidenceTests(unittest.TestCase):
         self.assertTrue(any("external" in s.lower() for s in decoded["limitations"]))
 
 
+class SharedCollectionHelperTests(unittest.TestCase):
+    def exports(self, provider):
+        import ast
+        tree = ast.parse((ROOT / provider).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body if (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "text_category_profiler.core.collection_utils"
+        ) or (
+            isinstance(node, ast.FunctionDef) and node.name == "ListDiff"
+        )]
+        scope = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), provider, "exec"),
+             scope)
+        return scope
+
+    def test_all_three_providers_share_ordered_unique_and_intersection(self):
+        from text_category_profiler.core import collection_utils as shared
+        for provider in FAMILIES["utilities"]:
+            with self.subTest(provider=provider):
+                exports = self.exports(provider)
+                self.assertIs(exports["UniqueList"], shared.UniqueList)
+                self.assertIs(exports["ListCap"], shared.ListCap)
+                original = [[1], [2], [1], {"a": 1}, {"a": 1}]
+                result = exports["UniqueList"](InputList=iter(original))
+                self.assertEqual(result, [[1], [2], {"a": 1}])
+                self.assertIs(result[0], original[0])
+                self.assertEqual(set(exports["ListCap"](List1=[1, 2, 2], List2=[2, 3])), {2})
+                self.assertEqual(exports["UniqueList"]([]), [])
+                with self.assertRaises(TypeError):
+                    exports["ListCap"]([[1]], [[1]])
+
+    def test_difference_preserves_order_duplicates_and_dataset_logging(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from text_category_profiler.core import collection_utils as shared
+        for provider in FAMILIES["utilities"]:
+            with self.subTest(provider=provider):
+                exports = self.exports(provider)
+                out = StringIO()
+                with redirect_stdout(out):
+                    result = exports["ListDiff"](List1=[3, 1, 3, 2], List2=[1])
+                self.assertEqual(result, [3, 3, 2])
+                if provider == "DatasetConverter/old_utilities.py":
+                    self.assertIsNot(exports["ListDiff"], shared.ListDiff)
+                    self.assertEqual(out.getvalue(), "List1, List2 [3, 1, 3, 2] [1]\\n")
+                else:
+                    self.assertIs(exports["ListDiff"], shared.ListDiff)
+                    self.assertEqual(out.getvalue(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

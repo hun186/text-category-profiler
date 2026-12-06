@@ -23,19 +23,9 @@ def ShowElapsedTime(start_time):
     elapsed_time = time.time() - start_time
     print("It has been passed for {:.4f} seconds".format(elapsed_time)) 
 
-def UniqueList(InputList):
-    result = []
-    for x in InputList:
-        if x not in result:
-            result.append(x)
-        else:
-            continue
-    return result
-def ListDiff(List1,List2):#Output:List1-List2
-    s = set(List2)
-    return [x for x in List1 if x not in s]
-def ListCap(List1,List2):#Output:List1-List2
-    return list(set(List1) & set(List2))
+from text_category_profiler.core.collection_utils import UniqueList
+from text_category_profiler.core.collection_utils import ListDiff
+from text_category_profiler.core.collection_utils import ListCap
 
 def CheckStringWithPatterns(string, PatternList):
     for pat in PatternList:

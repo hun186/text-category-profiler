@@ -13,7 +13,8 @@ from scripts.bl001_canonical_import_audit import (
 class CanonicalImportEvidenceTests(unittest.TestCase):
     def test_canonical_modules_are_inventory_derived_and_exclude_legacy(self):
         targets = canonical_modules(ROOT)
-        self.assertEqual(len(targets), 51)
+        self.assertEqual(len(targets), 52)
+        self.assertIn("text_category_profiler.core.collection_utils", targets)
         self.assertIn("text_category_profiler.execution.operator_interrupt", targets)
         self.assertIn("text_category_profiler.data.stage_tsv", targets)
         self.assertIn("text_category_profiler.data.stage_xlsx", targets)
@@ -165,7 +166,7 @@ class CanonicalImportEvidenceTests(unittest.TestCase):
 
     def test_full_audit_tracks_every_canonical_module_even_without_import(self):
         data = audit(ROOT, ["BertScript/Test_result_Vis.py"])
-        self.assertEqual(data["summary"]["canonical_modules"], 51)
+        self.assertEqual(data["summary"]["canonical_modules"], 52)
         self.assertEqual(len(data["module_evidence"]), 51)
         self.assertEqual(
             sum(x["has_explicit_scoped_qualified_import"] for x in data["module_evidence"])

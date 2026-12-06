@@ -49,6 +49,11 @@
       "kind": "package_initializer"
     },
     {
+      "path": "text_category_profiler/core/collection_utils.py",
+      "domain": "core",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/core/conformer.py",
       "domain": "core",
       "kind": "domain_module"

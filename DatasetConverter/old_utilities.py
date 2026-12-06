@@ -268,21 +268,13 @@ def ShowStepCostTime(start_time, JobName = ""):
     elapsed_time = time.time() - start_time
     print("It cost {:.4f} seconds for this job {}".format(elapsed_time, JobName)) 
 
-def UniqueList(InputList):
-    result = []
-    for x in InputList:
-        if x not in result:
-            result.append(x)
-        else:
-            continue
-    return result
+from text_category_profiler.core.collection_utils import UniqueList
 def ListDiff(List1,List2):#Output:List1-List2
     s = set(List2)
     print("List1, List2",List1, List2)
     return [x for x in List1 if x not in s]
 
-def ListCap(List1,List2):#Output:List1-List2
-    return list(set(List1) & set(List2))
+from text_category_profiler.core.collection_utils import ListCap
 
 def SplitList(data, nChunks = 2):
     result = []
