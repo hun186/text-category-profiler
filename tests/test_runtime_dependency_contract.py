@@ -16,6 +16,15 @@ class RuntimeDependencyContractTests(unittest.TestCase):
 
         self.assertIn("accelerate>=0.26.0", declarations)
 
+    def test_retained_wordpiece_tokenizer_dependency_is_explicit(self):
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        declarations = {
+            line.split("#", 1)[0].strip().replace(" ", "").lower()
+            for line in requirements.splitlines()
+            if line.split("#", 1)[0].strip()
+        }
+        self.assertIn("six", declarations)
+
     def test_database_datezone_legacy_import_is_explicit_dependency(self):
         # DB_utils imports pytz at module scope; it is not consistently
         # installed by recent pandas versions.

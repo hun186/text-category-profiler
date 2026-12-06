@@ -18,12 +18,16 @@ from __future__ import print_function
 
 import os
 import tempfile
-import tokenization
+import unittest
 import six
-import tensorflow as tf
+
+if __package__:
+  from . import tokenization
+else:
+  import tokenization
 
 
-class TokenizationTest(tf.test.TestCase):
+class TokenizationTest(unittest.TestCase):
 
   def test_full_tokenizer(self):
     vocab_tokens = [
@@ -43,30 +47,30 @@ class TokenizationTest(tf.test.TestCase):
     os.unlink(vocab_file)
 
     tokens = tokenizer.tokenize(u"UNwant\u00E9d,running")
-    self.assertAllEqual(tokens, ["un", "##want", "##ed", ",", "runn", "##ing"])
+    self.assertEqual(tokens, ["un", "##want", "##ed", ",", "runn", "##ing"])
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.convert_tokens_to_ids(tokens), [7, 4, 5, 10, 8, 9])
 
   def test_chinese(self):
     tokenizer = tokenization.BasicTokenizer()
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.tokenize(u"ah\u535A\u63A8zz"),
         [u"ah", u"\u535A", u"\u63A8", u"zz"])
 
   def test_basic_tokenizer_lower(self):
     tokenizer = tokenization.BasicTokenizer(do_lower_case=True)
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.tokenize(u" \tHeLLo!how  \n Are yoU?  "),
         ["hello", "!", "how", "are", "you", "?"])
-    self.assertAllEqual(tokenizer.tokenize(u"H\u00E9llo"), ["hello"])
+    self.assertEqual(tokenizer.tokenize(u"H\u00E9llo"), ["hello"])
 
   def test_basic_tokenizer_no_lower(self):
     tokenizer = tokenization.BasicTokenizer(do_lower_case=False)
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.tokenize(u" \tHeLLo!how  \n Are yoU?  "),
         ["HeLLo", "!", "how", "Are", "yoU", "?"])
 
@@ -81,13 +85,13 @@ class TokenizationTest(tf.test.TestCase):
       vocab[token] = i
     tokenizer = tokenization.WordpieceTokenizer(vocab=vocab)
 
-    self.assertAllEqual(tokenizer.tokenize(""), [])
+    self.assertEqual(tokenizer.tokenize(""), [])
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.tokenize("unwanted running"),
         ["un", "##want", "##ed", "runn", "##ing"])
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenizer.tokenize("unwantedX running"), ["[UNK]", "runn", "##ing"])
 
   def test_convert_tokens_to_ids(self):
@@ -100,7 +104,7 @@ class TokenizationTest(tf.test.TestCase):
     for (i, token) in enumerate(vocab_tokens):
       vocab[token] = i
 
-    self.assertAllEqual(
+    self.assertEqual(
         tokenization.convert_tokens_to_ids(
             vocab, ["un", "##want", "##ed", "runn", "##ing"]), [7, 4, 5, 8, 9])
 
@@ -134,4 +138,4 @@ class TokenizationTest(tf.test.TestCase):
 
 
 if __name__ == "__main__":
-  tf.test.main()
+  unittest.main()
