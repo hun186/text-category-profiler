@@ -7,7 +7,7 @@
 | 項目 | 要求 | 查證來源 |
 | --- | --- | --- |
 | 作業系統 | 待確認；程式含 Windows 與 Linux 分支 | `TCFMain.py`, `TCF_Params/TCFParameters.py` |
-| Runtime 版本 | Python 版本待確認；BertScript 要求 TensorFlow >= 1.11.0 | `BertScript/requirements.txt` |
+| Runtime 版本 | 正式模型使用 PyTorch／Transformers；主機 Python／CUDA 相容版本需驗證 | `requirements.txt`, `README.md` |
 | 套件管理器 | `pip` 可讀取根目錄 `requirements.txt`；尚無 lockfile | `requirements.txt`, `rg --files` 盤點 |
 | 必要本機服務 | 主要流程需要本機資料／模型／工作池；Elasticsearch 只在部分工具中出現 | `TCFMain.py`, `text_category_profiler/ES_ingest_txt_to_es.py` |
 | 必要環境變數 | 一般根流程無必要環境變數；完整 pipeline smoke profiles 由下列 opt-in 環境變數啟用 | `tests/test_full_pipeline_smoke.py`, `tests/test_full_pipeline_real_runtime.py` |
@@ -195,7 +195,7 @@ Layer B 只有在 root exit 0、production classifier evidence、final `*_rdy_fo
 
 ## Windows／Anaconda：PyTorch 分類與 TensorFlow DLL 後端隔離
 
-`BertScript/TextClassification_transformers.py` 為 PyTorch 專用入口，現會在首次載入 PyTorch／Hugging Face Transformers **之前**將本 Python 子程序的 `USE_TF=0`、`USE_TORCH=1`，避免同環境已安裝卻無法載入的 TensorFlow DLL 中斷 `from transformers import BertModel`。這不是修復 TensorFlow DLL 本身；也**不會**修改上層 `TCFMain.py` 或 `TF15Bert` 的 shell/batch 執行路徑。
+`BertScript/TextClassification_transformers.py` 為 PyTorch 專用入口，現會在首次載入 PyTorch／Hugging Face Transformers **之前**將本 Python 子程序的 `USE_TF=0`、`USE_TORCH=1`，避免同環境已安裝卻無法載入的 TensorFlow DLL 中斷 `from transformers import BertModel`。這不是修復 TensorFlow DLL 本身；也不會修改父程序或全域安裝環境。TF15Bert 已退役。
 
 這個自動隔離只有 dependency-light／Hosted CI 驗證；Windows 先前通過的是**手動**設定環境變數的完整流程。要驗收自動修正，使用新的 **Anaconda Prompt (CMD)**，不要先執行 `set USE_TF`／`set USE_TORCH`，在與既有工作相同的 Python 環境檢查：
 
@@ -206,7 +206,7 @@ python -c "import sys; print(sys.executable)"
 python -c "from transformers import BertModel; print('BertModel import OK')"
 ```
 
-最後一個單獨 `BertModel` 匯入在 **TensorFlow 壞掉且未手動隔離**的機器上仍可能報錯，這**不是**自動修正失效，因為只有 `TextClassification_transformers.py` 專用入口才啟用後端隔離。應使用原本的 `TCFMain.py` PyTorch 分類指令跑完 Stage 2／後續交接，並檢查未再出現 `_pywrap_tensorflow_internal` DLL traceback。不要為了避開 DLL 問題擅自全域移除 TensorFlow，舊 `TF15Bert` 路徑需保留。
+最後一個單獨 `BertModel` 匯入在 **TensorFlow 壞掉且未手動隔離**的機器上仍可能報錯，這**不是**自動修正失效，因為只有 `TextClassification_transformers.py` 專用入口才啟用後端隔離。應使用原本的 `TCFMain.py` PyTorch 分類指令跑完 Stage 2／後續交接，並檢查未再出現 `_pywrap_tensorflow_internal` DLL traceback。TensorFlow 不再是正式依賴，但不得擅自全域解除安裝既有環境中的 TensorFlow；保留 PyTorch 後端隔離與 KI-009 的實機驗收。
 
 Hosted CI 驗證：`python -m unittest -v tests.test_classifier_stage tests.test_torch_compat tests.test_tcf_main_characterization tests.test_stage_commands tests.test_runtime_dependency_contract`（Stage 2 PyTorch Transformers Backend Isolation workflow）；CI 未安裝壞掉的 Windows TensorFlow DLL，不能宣稱 Windows 免手動設定已通過。
 

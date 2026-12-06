@@ -4,7 +4,9 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
-## 2026-12-06 TF15Bert retirement — runtime dependency candidate
+## 2026-12-06 TF15Bert retirement — runtime dependency (#441 merged)
+
+Final exact HEAD `c3e60b974248607fa6037ad4eb8237fc35d0d335`: 27/27 Hosted workflows and 30/30 checks PASS, exact-head formal Codex Review completed with zero findings, old P2 thread resolved. Squash-merged to `main@73c77cd0c8d45cc1ddafb58ffad81d531ad8347e`; post-merge CI started and was not yet fully confirmed at this checkpoint. Source retirement #437–#441 is delivered; keep local WordPiece, six and PyTorch backend isolation. Stop retirement-driven cleanup; remaining BL-001/BL-002 and actual GPU/Windows/WorkPool acceptance stay open. No production environment or model/data changes.
 
 Initial HEAD `a04893d7ce2512aa2557e5b889ebf966f4c14200` failed full discovery run 47633060578 (2148 tests, one failure, 86 skips): existing project-docs contract still required `tensorflow>=1.11.0`. Formal Codex P2 finding r4816103691 identified the same conflict. Replace only obsolete required backend with torch, retain other core dependency assertions, and assert three supported model names plus retirement notice in README. Existing independent TensorFlow-absence and scoped direct-import tests remain unchanged. No test skip or lowered gate. Revised candidate requires fresh full CI and Review.
 
