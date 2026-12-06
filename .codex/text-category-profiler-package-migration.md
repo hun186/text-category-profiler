@@ -4,6 +4,31 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
+## 2026-12-06 架構收斂基準（main `4454c59842060df093fe9525e0f00d7c1e702d51`）
+
+本節更新既有收斂路由，不撤銷原 Phase 0–5 完成條件，亦不授權實機部署。#425–#432 已合併；以可互換的重複運算為範圍，保留不同政策與相容 API。八批次獨立實作由 55 收斂至 25（不是全 repo LOC 指標）。結構 census 測試為 82 tracked／69 domain-owned／13 legacy preserved／0 unclassified；canonical import audit 55 modules。證據以 #432 exact HEAD 的 Hosted CI 為準，不把後續 main push 尚未完成的檢查當成 PASS。
+
+### 四階段實際呼叫鏈（直接查閱上述 main 程式）
+
+| 責任 | 現有 owner／呼叫 | 邊界 |
+| --- | --- | --- |
+| 啟動 | `TCFMain.main` → planArguments → Windows DLL preflight（test 模式）→ prepare_startup_taxonomy → activateArguments | Doctor/self-test 提前分流；LocalOnly 預設不變；SmartMerge 在 activation 前準備 run-local 雙表，不授權來源寫回 |
+| 調度 | `pipeline/orchestrator.py::PipelineOrchestrator.run` | convert → classify；test is not True 時返回，不觸發後兩階段或 delivery |
+| Stage 1 | `TCFMain.DataConvert` → `pipeline.commands.dataset_command` → `DatasetConverter/DataConverter.py` | 資料整理及 handoff |
+| Stage 2 | `TCFMain.RunClassfier` → classifier_command → RunClassfier.py | 訓練／推論；保留模型既有 label contract |
+| Stage 3 | `TCFMain.CombineTestResult` → combine_command → CombineTestResult.py | test 路徑才合併預測與原始文本 |
+| Stage 4 | `TCFMain.TestResultVis` → visualization_command → Test_result_Vis.py | test 路徑才視覺化；SDSMS 類型再執行 raw/prediction merge |
+| 交付 | `PipelineOrchestrator` → deliver → `BackupAndClean` | 不額外引入自動重試或清理；原 WorkPool policy 繼續適用 |
+
+既有結構 Gate 在 Windows、Ubuntu 各 48 tests PASS，結果為 `PASS_STRUCTURAL_BOUNDARIES_EXTERNAL_GATES_PENDING`；[證據](https://github.com/hun186/text-category-profiler/actions/runs/47610504237)。[完整 discovery](https://github.com/hun186/text-category-profiler/actions/runs/47610504351) 2139 tests、86 SKIP、0 failures；[BL-002 跨平台](https://github.com/hun186/text-category-profiler/actions/runs/47610504118) 通過。這些是隔離／Hosted 驗收，非正式資料或 GPU 執行。
+
+### 後續收斂路由
+
+- 停止把零星去重本身當成開發目標；相同名稱不等同相同契約，特別保留 MKDIR、filename normalizer、basename、LinkFiller、MP Launcher 差異。MP worker/pickle/Windows spawn 的外部語意尚未驗證，不強制統一。
+- 現有 startup、四階段及 WorkPool owner 已明確，不新增平行 orchestrator、額外管理工具或重複驗收框架。後續只處理實際證明的依賴或正確性缺口；保留 8 個相容入口與 TRV_deploy snapshot。
+- 五項 external gates：external/dynamic callers、真實 Windows GUI、模型/GPU、WorkPool/network filesystem、正式 SQLite/recovery 均仍 UNVERIFIED。BL-002 的實際 Auto-Collector committed snapshot 與 Windows 私有 WorkPool 驗收仍待執行，維持 `LocalOnly` 預設及原有 fail-closed 行為。
+- BL-001、BL-002 仍 In Progress；未核准正式資料異動、writeback 或部署。
+
 ## 2026-11-24 最新結構驗證（與正式 BL-001 結案分開）
 
 - Git-tracked `text_category_profiler/` 目前已由雙 manifest 覆蓋 **77 個檔案：64 領域 owned、13 保全的 legacy 相容／vendor／空標記，0 未分類**；`scripts/bl001_package_census.py` 會檢查每個已追蹤檔案、legacy 原始 Git blob 與 canonical 目的地。這是 ownership，不是證明 64 個檔案皆跨多 stage 被實際呼叫。
@@ -134,7 +159,7 @@ text_category_profiler/
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
 
-- **2026-12-06 legacy text/sort candidate:** `LinkFillerOld` 三份、`CapWords` (DatasetConverter/core) 兩份、`atoi`/`natural_keys` 各兩份及 `ShowStepCostTime` 兩份收斂至既有 text.pattern_matching/core.collection_utils/core.timing；保留 BertScript 不同的 CapWords 及所有新版 LinkFiller。刻意保留舊 URL 行為（包括 ../ 的非標準拼接），不視為 URL 正規化或安全修正；保留自然排序、大小寫、clock provider 與 log 格式。兩項既有 suite regression；不新增模組/workflow。re-export 的 __module__ 及 provider globals monkeypatch 相容性未外部實測。初版 21/23 Hosted CI、26/31 checks、Review CLEAN，BL-002 parser fixture 依賴 canonical CapWords AST 定義。修正為 legacy/canonical 保留同簽名 wrapper、委派共用函式，原 BL-002 parser 與整合 startup 驗收測試不改，新增 wrapper delegate 測試。修正後 Hosted CI/Review 待驗。
+- **2026-12-06 legacy text/sort (#432 merged):** `LinkFillerOld` 三份、`CapWords` (DatasetConverter/core) 兩份、`atoi`/`natural_keys` 各兩份及 `ShowStepCostTime` 兩份收斂至既有 text.pattern_matching/core.collection_utils/core.timing；保留 BertScript 不同的 CapWords 及所有新版 LinkFiller。刻意保留舊 URL 行為（包括 ../ 的非標準拼接），不視為 URL 正規化或安全修正；保留自然排序、大小寫、clock provider 與 log 格式。兩項既有 suite regression；不新增模組/workflow。re-export 的 __module__ 及 provider globals monkeypatch 相容性未外部實測。初版 21/23 Hosted CI、26/31 checks、Review CLEAN，BL-002 parser fixture 依賴 canonical CapWords AST 定義。修正為 legacy/canonical 保留同簽名 wrapper、委派共用函式，原 BL-002 parser 與整合 startup 驗收測試不改，新增 wrapper delegate 測試。修正後 exact-head `24141c0f607370ae0456eec4c8d2f75db03230e9` 23/23 Hosted CI、31/31 checks、Review CLEAN、2139 tests (2053 PASS, 86 SKIP)，squash merge `4454c59842060df093fe9525e0f00d7c1e702d51`。BL-002 difference 194/194、Python 3.14 106/106、review-panel 41/41、browser 7/7 均在 Windows/Ubuntu 通過；post-merge CI 另行確認。
 
 
 - **2026-12-06 path/grouping (#431 merged):** 兩份相同 `PathSEP` 與 `RemoveIlleagalCharForFileNameForLatex` 由 legacy wrapper 延遲委派既有 `core/utilities_path.py`，保持名稱/簽名；兩份相同 `SplitList`、`removekey` 集中既有 `core/collection_utils.py`。保留分隔符優先順序、檔名替換、切分/空片段/例外與 dict 淺複製；不碰不同的 MKDIR、fileNameNormalizer、basename 與 MP Launcher。新增兩項回歸測試（path provider 隔離 AST fixture，非整模組實機 import）；無新增 module/workflow；exact-head 23/23 Hosted CI、31/31 checks、Review CLEAN、2137 tests (2051 PASS, 86 SKIP)，squash merge ae82c0746a3093263070df09638b02c03ab6d1c0。外部 reflection/pickle 仍未驗證。

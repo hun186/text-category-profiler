@@ -25,6 +25,11 @@
 - Phase 0–3 的剩餘項目與產品環境 acceptance 分開列於 [遷移收斂盤點](text-category-profiler-package-migration.md#2026-11-25-結構收斂盤點基準-main-7009222)。BL-001 維持 In Progress；不重跑已通過且未受變更影響的驗收，不以 PR 數作完成條件。
 
 
+### BL-001 架構收斂基準｜2026-12-06（main `4454c598`）
+
+- #425–#432 已合併；#432 exact HEAD 23/23 Hosted CI、31/31 checks、正式 Review CLEAN、2139 tests（86 SKIP）。現有 census 82 tracked／69 domain-owned／13 legacy、55 canonical modules。四階段實際 owner 與剩餘驗收見[架構收斂基準](text-category-profiler-package-migration.md#2026-12-06-架構收斂基準main-4454c59842060df093fe9525e0f00d7c1e702d51)。
+- 保留 BL-001 In Progress 與全部 external gates；不再以零星去重作主要目標、不新增管理工具。依具體正確性或主流程缺口接續；BL-002 真實 committed snapshot／Windows WorkPool acceptance 仍未完成。
+
 ### BL-001 新功能開發基準｜2026-11-27（main `8c50da5`）
 
 - #366–#375 中本輪結構改良 PR（#366、#367、#368、#369、#370、#371、#372、#373、#374、#375）均已合併；#376 排序修復亦已合併。#374 結構 Gate 最終 HEAD 全部 3/3 CI PASS、正式 Review 0 Findings；完整輕量測試 1790 項（1750 PASS、40 SKIP、0 FAIL），Windows／Ubuntu 結構 Gate 均 PASS。
