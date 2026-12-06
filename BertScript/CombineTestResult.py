@@ -373,8 +373,8 @@ def _combine_results(active_plan, database_dir):
         df_result = pd.read_csv(WatchedFN,sep='\t', header=None)
         if df_test.shape[0] != df_result.shape[0]:
             MES = f"The number of test samples {df_test.shape[0]} is not the same as the number of result probability for test samples {df_result.shape[0]}"
-            MES += "\n There might be somehting wrong!"
             MPLOGGER_TCFMain.logW(MES)
+            raise ValueError("RESULT_SAMPLE_COUNT_MISMATCH: " + MES)
 
 
         #create a new dataframe
