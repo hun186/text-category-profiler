@@ -13,8 +13,9 @@ from scripts.bl001_canonical_import_audit import (
 class CanonicalImportEvidenceTests(unittest.TestCase):
     def test_canonical_modules_are_inventory_derived_and_exclude_legacy(self):
         targets = canonical_modules(ROOT)
-        self.assertEqual(len(targets), 52)
+        self.assertEqual(len(targets), 53)
         self.assertIn("text_category_profiler.core.collection_utils", targets)
+        self.assertIn("text_category_profiler.core.hashing", targets)
         self.assertIn("text_category_profiler.execution.operator_interrupt", targets)
         self.assertIn("text_category_profiler.data.stage_tsv", targets)
         self.assertIn("text_category_profiler.data.stage_xlsx", targets)
@@ -166,11 +167,11 @@ class CanonicalImportEvidenceTests(unittest.TestCase):
 
     def test_full_audit_tracks_every_canonical_module_even_without_import(self):
         data = audit(ROOT, ["BertScript/Test_result_Vis.py"])
-        self.assertEqual(data["summary"]["canonical_modules"], 52)
-        self.assertEqual(len(data["module_evidence"]), 52)
+        self.assertEqual(data["summary"]["canonical_modules"], 53)
+        self.assertEqual(len(data["module_evidence"]), 53)
         self.assertEqual(
             sum(x["has_explicit_scoped_qualified_import"] for x in data["module_evidence"])
-            + data["summary"]["modules_without_scoped_import_syntax"], 52
+            + data["summary"]["modules_without_scoped_import_syntax"], 53
         )
         self.assertFalse(data["external_callers_verified"])
 

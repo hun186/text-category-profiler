@@ -149,5 +149,46 @@ class SharedCollectionHelperTests(unittest.TestCase):
                     self.assertEqual(out.getvalue(), "")
 
 
+class SharedHashContractTests(unittest.TestCase):
+    def legacy_function(self, provider, hashlib):
+        import ast
+        name = "hasher" if provider.startswith("text_category_profiler/") else "hash"
+        tree = ast.parse((ROOT / provider).read_text(encoding="utf-8-sig"))
+        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name == name]
+        self.assertEqual(len(nodes), 1)
+        scope = {"hashlib": hashlib}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), provider, "exec"), scope)
+        return scope[name]
+
+    def test_digest_values_and_legacy_failure_behavior(self):
+        import hashlib
+        for provider in FAMILIES["utilities"]:
+            with self.subTest(provider=provider):
+                fn = self.legacy_function(provider, hashlib)
+                self.assertEqual(fn("中文"), hashlib.sha512("中文".encode()).hexdigest())
+                for method in ("sha1", "sha256", "sha512", "md5"):
+                    self.assertEqual(fn(b"abc", method=method),
+                                     getattr(hashlib, method)(b"abc").hexdigest())
+                    self.assertEqual(fn(bytearray(b"abc"), method),
+                                     getattr(hashlib, method)(b"abc").hexdigest())
+                self.assertIsNone(fn(None))
+                with self.assertRaises(AttributeError):
+                    fn(None, "unknown_algorithm")
+                with self.assertRaises(AttributeError):
+                    fn(123)
+                with self.assertRaises(TypeError):
+                    fn(b"abc", "shake_128")
+
+    def test_wrappers_delegate_with_original_algorithm_provider(self):
+        import hashlib
+        from unittest.mock import patch
+        for provider in FAMILIES["utilities"]:
+            fn = self.legacy_function(provider, hashlib)
+            with patch("text_category_profiler.core.hashing.digest", return_value="sentinel") as shared:
+                self.assertEqual(fn(data="abc", method="sha256"), "sentinel")
+                shared.assert_called_once_with("abc", "sha256", hashlib)
+
+
 if __name__ == "__main__":
     unittest.main()
