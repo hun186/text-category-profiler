@@ -9,6 +9,9 @@ on:
       - "scripts/bl002_snapshot_directory_preview.py"
       - "tests/test_bl002_snapshot_directory_preview.py"
       - "tests/test_bl002_combined_startup_acceptance.py"
+      - "DatasetConverter/DataConverter.py"
+      - "DatasetConverter/taxonomy.py"
+      - "tests/test_dataconverter_taxonomy.py"
       - "text_category_profiler/pipeline/configuration.py"
       - "text_category_profiler/pipeline/taxonomy_merge.py"
       - "text_category_profiler/pipeline/commands.py"
@@ -21,6 +24,9 @@ on:
       - "scripts/bl002_snapshot_directory_preview.py"
       - "tests/test_bl002_snapshot_directory_preview.py"
       - "tests/test_bl002_combined_startup_acceptance.py"
+      - "DatasetConverter/DataConverter.py"
+      - "DatasetConverter/taxonomy.py"
+      - "tests/test_dataconverter_taxonomy.py"
       - "text_category_profiler/pipeline/configuration.py"
       - "text_category_profiler/pipeline/taxonomy_merge.py"
       - "text_category_profiler/pipeline/commands.py"
@@ -46,4 +52,4 @@ jobs:
         with:
           python-version: "3.11"
       - name: Verify isolated wire contract
-        run: python -m unittest -v tests.test_bl002_snapshot_wire_preview tests.test_bl002_snapshot_directory_preview tests.test_bl002_combined_startup_acceptance
+        run: python -m unittest -v tests.test_bl002_snapshot_wire_preview tests.test_bl002_snapshot_directory_preview tests.test_bl002_combined_startup_acceptance tests.test_dataconverter_taxonomy

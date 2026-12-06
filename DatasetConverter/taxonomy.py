@@ -1,7 +1,7 @@
 """Dependency-light taxonomy validation for DatasetConverter."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Tuple, Optional
 
@@ -85,6 +85,24 @@ def _preflight_prepared_records(config):
         if unsafe or target.read_bytes() != source.read_bytes():
             kind = "CLASSTABLE" if source.name == "ClassTable.csv" else "TREE"
             raise ValueError("PREPARED_" + kind + "_RECORD_MISMATCH")
+
+
+def preflight_prepared_work_item(args, work_item_directory):
+    """Refuse stale/linked incoming taxonomy records before WeiTech copytree.
+
+    Only Smart Merge uses this check. The work item is read-only here; the
+    normal final-dataset loader will create/verify the prepared records after
+    handoff. Preflight is for a cooperative local workspace, not an atomic
+    guarantee against concurrent hostile changes.
+    """
+    config = taxonomy_config_from_namespace(args)
+    if config.metadata_source is None:
+        return
+    work_item = Path(work_item_directory)
+    if _is_link_or_reparse(work_item) or not work_item.is_dir():
+        raise ValueError("PREPARED_WORK_ITEM_NOT_DIRECTORY")
+    _preflight_prepared_records(replace(
+        config, record_directory=str(work_item / "OnlyForRecord")))
 
 
 def _record_prepared_metadata(config):

@@ -118,7 +118,7 @@ from DatasetConverter.sources.sample_sources import read_czj_corpus_titles
 from DatasetConverter.sources.source_collection import SourceSpec
 from DatasetConverter.sources.source_collection import select_unique_content_paths
 from DatasetConverter.taxonomy import load_taxonomy as load_taxonomy_from_config
-from DatasetConverter.taxonomy import taxonomy_config_from_namespace
+from DatasetConverter.taxonomy import taxonomy_config_from_namespace, preflight_prepared_work_item
 
 #from utilities import hash
 from DatasetConverter.adapters.runtime_source import create_dataframe_output as dfOutputer
@@ -1241,7 +1241,12 @@ def main(argv=None):
     nProcess = context.runtime_config.worker_processes
     nProcessSPC = context.runtime_config.large_output_processes
     #讀取及建置分類樹結構、分數表、Label，並加入轉換參數。
-    converter_settings = loadLabels(args=args, DCkwargs=converter_settings)
+    # Smart Merge must record the effective taxonomy in the final dataset,
+    # not the disposable directory that WeiTech handoff replaces.
+    defer_taxonomy = (getattr(args, "PreparedTaxonomy", False)
+                      and context.mode_config.wei_tech_work_id != "")
+    if not defer_taxonomy:
+        converter_settings = loadLabels(args=args, DCkwargs=converter_settings)
 
     #datasetDBDir = args.datasetDataBaseSubDir
     OUTPUTMAIN = context.output_config.output_main
@@ -1253,6 +1258,8 @@ def main(argv=None):
         MES = f"啓動WeiTechworkID工作模式 for workID {context.mode_config.wei_tech_work_id}"
         tcf_main_logger.logW(MES)
         WTBertDatasetSubDir = context.workspace_config.work_item_directory
+        if defer_taxonomy:
+            preflight_prepared_work_item(args, WTBertDatasetSubDir)
         #進行資料抽取轉換任務，輸出格式為CZJ_SamplesFile
         if context.mode_config.extraction_enabled:
             try:
@@ -1303,6 +1310,9 @@ def main(argv=None):
             else:
                 print(f"{WTdatasetDBFT} does NOT exist, skip CZJCorpusFileBuilder.")
 
+            if defer_taxonomy:
+                # Recheck after extraction and before the destructive handoff.
+                preflight_prepared_work_item(args, WTBertDatasetSubDir)
             shutil.rmtree(args.BertDatasetSubDir) #清空工作目錄，以利更新。
             shutil.copytree(WTBertDatasetSubDir,args.BertDatasetSubDir)
             
@@ -1310,7 +1320,13 @@ def main(argv=None):
             #print("FixedTestPATHList",FixedTestPATHList)
             #time.sleep(30)
         except Exception as e:
+            if defer_taxonomy:
+                raise  # Prepared runs must not continue with a failed handoff.
             print(e)
+        if defer_taxonomy:
+            # Existing loader now records trees, scores and metadata in the
+            # final dataset, with its ordinary prepared-record conflict checks.
+            converter_settings = loadLabels(args=args, DCkwargs=converter_settings)
         key_values("WeiTech dataset handoff", [
             ("workID", context.mode_config.wei_tech_work_id),
             ("work pool", context.workspace_config.work_pool_directory),

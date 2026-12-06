@@ -1,12 +1,13 @@
 import ast
 import os
+import shutil
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from DatasetConverter.taxonomy import load_taxonomy
+from DatasetConverter.taxonomy import load_taxonomy, preflight_prepared_work_item
 from DatasetConverter.taxonomy import taxonomy_config_from_namespace
 from DatasetConverter.taxonomy import validate_taxonomy
 from BertScript.class_table_metadata import load_class_table
@@ -138,6 +139,122 @@ class TaxonomyValidationTests(unittest.TestCase):
                 load_taxonomy(taxonomy_config_from_namespace(args), loader=loader)
             loader.assert_not_called()
             self.assertEqual(stale_tree.read_bytes(), b"stale tree")
+
+    def _run_work_item_handoff(self, parent, *, prepared=True, incoming=None,
+                               copy_error=False, calls=None):
+        # Execute the actual main() statements from the initial taxonomy load
+        # through the WeiTech handoff, stopping before dataset generation.
+        # Use real private directories/copytree and existing taxonomy adapter;
+        # substitute only heavyweight score calculation/logging/extraction.
+        source = parent / "fixed"
+        source.mkdir()
+        primary = tree(BASE_EDGE)
+        metadata = meta(BASE_META)
+        supplemental = tree(("AK4", "Extra", "", "contains", ""))
+        payloads = {"TopicTree.csv": primary, "ClassTable.csv": metadata,
+                    "TopicTree_AK4.csv": supplemental}
+        for name, raw in payloads.items():
+            (source / name).write_bytes(raw)
+        work = parent / "incoming"
+        work.mkdir()
+        (work / "test.tsv").write_bytes(b"input")
+        if incoming is not None:
+            record = work / "OnlyForRecord"
+            record.mkdir()
+            for name, raw in incoming.items():
+                (record / name).write_bytes(raw)
+        dataset = parent / "dataset"
+        dataset.mkdir()
+        (dataset / "initial").write_bytes(b"initial")
+        args = SimpleNamespace(PreparedTaxonomy=prepared, TopicTreeDir=str(source),
+            TopicTreeFiles="TopicTree.csv,TopicTree_AK4.csv",
+            BertDatasetSubDir=str(dataset))
+        context = SimpleNamespace(
+            mode_config=SimpleNamespace(wei_tech_work_id="id1", extraction_enabled=False),
+            workspace_config=SimpleNamespace(work_item_directory=str(work),
+                                             work_pool_directory=str(parent)),
+            output_config=SimpleNamespace(output_main="unused",
+                labels_count_output="unused", fixed_test_output="unused"))
+        calls = [] if calls is None else calls
+
+        def load_labels(args, DCkwargs):
+            calls.append(("load", (dataset / "test.tsv").exists()))
+            if args.PreparedTaxonomy:
+                def adapter(**kwargs):
+                    record = Path(kwargs["OutputPath"])
+                    record.mkdir(parents=True, exist_ok=True)
+                    for path in kwargs["TreeBaseFNList"]:
+                        shutil.copyfile(path, record / Path(path).name)
+                    return [["Root", "Child"]], {"Root": 1, "Child": 1}
+                load_taxonomy(taxonomy_config_from_namespace(args), loader=adapter)
+            return DCkwargs
+
+        def copy_tree(src, dst):
+            calls.append(("copy", Path(dst).exists()))
+            if copy_error:
+                raise OSError("handoff copy failed")
+            return shutil.copytree(src, dst)
+
+        def remove_tree(path):
+            calls.append(("remove", Path(path).exists()))
+            shutil.rmtree(path)
+
+        module = ast.parse(Path("DatasetConverter/DataConverter.py").read_text(encoding="utf-8"))
+        main = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+        start = next(i for i, n in enumerate(main.body) if isinstance(n, ast.Assign)
+                     and any(isinstance(t, ast.Name) and t.id == "defer_taxonomy"
+                             for t in n.targets))
+        end = next(i for i, n in enumerate(main.body) if isinstance(n, ast.Expr)
+                   and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+                   and n.value.func.id == "section" and n.value.args
+                   and isinstance(n.value.args[0], ast.Constant)
+                   and n.value.args[0].value == "Dataset file generation")
+        env = dict(args=args, context=context, converter_settings={}, os=os,
+            shutil=SimpleNamespace(copytree=copy_tree, rmtree=remove_tree),
+            loadLabels=load_labels, preflight_prepared_work_item=preflight_prepared_work_item,
+            tcf_main_logger=SimpleNamespace(logW=lambda *a: None),
+            key_values=lambda *a, **k: None)
+        exec(compile(ast.Module(body=main.body[start:end], type_ignores=[]),
+                     "DatasetConverter/DataConverter.py", "exec"), env)
+        return dataset, work, payloads, calls
+
+    def test_prepared_work_item_records_after_handoff(self):
+        for incoming in (None, {"TopicTree.csv": tree(BASE_EDGE),
+                                "ClassTable.csv": meta(BASE_META)}):
+            with self.subTest(incoming=incoming), TemporaryDirectory() as directory:
+                dataset, work, payloads, calls = self._run_work_item_handoff(
+                    Path(directory), incoming=incoming)
+                self.assertEqual(calls, [("remove", True), ("copy", False), ("load", True)])
+                self.assertEqual((dataset / "test.tsv").read_bytes(), b"input")
+                for name, raw in payloads.items():
+                    self.assertEqual((dataset / "OnlyForRecord" / name).read_bytes(), raw)
+                actual = {p.name: p.read_bytes() for p in (work / "OnlyForRecord").glob("*")}
+                self.assertEqual(actual, incoming or {})
+
+    def test_prepared_work_item_refuses_incoming_stale_records_before_removal(self):
+        for name in ("TopicTree.csv", "TopicTree_AK4.csv", "ClassTable.csv"):
+            with self.subTest(name=name), TemporaryDirectory() as directory:
+                parent = Path(directory)
+                calls = []
+                with self.assertRaisesRegex(ValueError, "PREPARED_.*_RECORD_MISMATCH"):
+                    self._run_work_item_handoff(parent, incoming={name: b"stale"}, calls=calls)
+                self.assertEqual(calls, [])
+                self.assertEqual((parent / "dataset" / "initial").read_bytes(), b"initial")
+                self.assertEqual((parent / "incoming" / "OnlyForRecord" / name).read_bytes(), b"stale")
+
+    def test_prepared_work_item_copy_failure_aborts_before_load(self):
+        with TemporaryDirectory() as directory:
+            calls = []
+            with self.assertRaisesRegex(OSError, "handoff copy failed"):
+                self._run_work_item_handoff(Path(directory), copy_error=True, calls=calls)
+            self.assertEqual(calls, [("remove", True), ("copy", False)])
+
+    def test_local_only_work_item_keeps_legacy_order_and_exception_behavior(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure), TemporaryDirectory() as directory:
+                _, _, _, calls = self._run_work_item_handoff(
+                    Path(directory), prepared=False, copy_error=failure)
+                self.assertEqual(calls, [("load", False), ("remove", True), ("copy", False)])
 
     def test_prepared_pair_consumes_actual_metadata_file_without_default_fallback(self):
         with TemporaryDirectory() as directory:
