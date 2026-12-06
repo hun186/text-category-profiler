@@ -241,6 +241,31 @@ class ClassifierStageTests(unittest.TestCase):
     def test_training_keeps_background_semantics(self):
         self.assertTrue(render_pytorch_command(args(train=True, test=False), "/d", "/m", "/b").endswith(" 2>&1 & \n\n"))
 
+    def test_retired_tf_classifier_launchers_are_not_present(self):
+        root = Path(__file__).resolve().parents[1]
+        retired = (
+            "BertScript/run_classifier_script.bat",
+            "BertScript/run_classifier_script_256.bat",
+            "BertScript/run_classifier_script_256_test_for_Vis.bat",
+            "BertScript/run_classifier_script_256_test_only.bat",
+            "BertScript/run_classifier_script_PRCDOC_256.bat",
+            "BertScript/run_classifier_script_Topic_256.bat",
+            "BertScript/run_classifier_script_automatic_dynamic.bat",
+            "BertScript/run_classifier_script_automatic_dynamic_template.txt",
+            "BertScript/Test_Call_run_classifier.py",
+            "BertScript/run_classifier.py",
+            "BertScript/run_classifier - 複製.py",
+            "BertScript/run_classifier_edit.py",
+            "BertScript/run_classifier_try_freeze.py",
+            "BertScript/run_classifier_with_tfhub.py",
+            "BertScript/MultiGPU/run_classifier.py",
+            "BertScript/MultiGPU/optimization.py",
+        )
+        for filename in retired:
+            with self.subTest(filename=filename):
+                self.assertFalse((root / filename).exists())
+        self.assertTrue((root / "BertScript/TextClassification_transformers.py").is_file())
+
     def test_boundary_does_not_import_later_stages(self):
         tree = ast.parse(Path("BertScript/classifier_stage.py").read_text())
         names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
