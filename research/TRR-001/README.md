@@ -6,7 +6,9 @@ Explainable Document Recommendation through Hierarchical Taxonomy Graphs and Seg
 
 融合階層式類別圖譜與文本組成分析之可解釋文件推薦方法
 
-DOI supplied by author: https://doi.org/10.5281/zenodo.24911283 (public resolution not independently verified). Author reports upload; publication and rights/license metadata remain to be checked against the public record. Report year: 2026. Not peer reviewed.
+Version DOI: https://doi.org/10.5281/zenodo.24911283. Concept DOI (all versions): https://doi.org/10.5281/zenodo.24911282. Record: https://zenodo.org/records/24911283.
+
+Publication evidence (2026-12-07): author-provided Zenodo page screenshot shows Published December 7, 2026, Version 1.3, Report, Open, matching title and both DOIs. Direct external retrieval remains unavailable; deposited bytes and license are not shown. The creator display reads `James, Chen (Researcher)`; confirm the family/given-name fields and affiliation against the intended author name James Chen (given James, family Chen, Independent Researcher). Do not infer verification of those fields or change the report citation from display order alone. Not peer reviewed.
 
 ## Research scope
 
@@ -24,4 +26,4 @@ TCP integrates segment-level classification, multi-parent hierarchical taxonomy 
 - TCP_Technical_Research_Report_001_v1.3_EN.pdf
 - TCP_Technical_Research_Report_001_v1.3_ZH.pdf
 
-Retrieve from the DOI landing page once public. The [integrity record](file-integrity.md) distinguishes two local artifact variants pending verification of the actual deposited files. Report version 1.3 is not a software release number.
+Retrieve from the DOI landing page when external access is available. The [integrity record](file-integrity.md) distinguishes two local artifact variants pending verification of the actual deposited files. Report version 1.3 is not a software release number.
