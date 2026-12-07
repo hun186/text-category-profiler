@@ -39,6 +39,7 @@ zhconv
 dash
 comm>=0.2.3  # Dash import outside Jupyter requires a non-raising default Comm
 dash-bootstrap-components
+colorlover  # Stage 4 table heatmap color palettes
 dash-pivottable
 dash-uploader
 dash-cytoscape  # On-demand same-port lightweight taxonomy graph
