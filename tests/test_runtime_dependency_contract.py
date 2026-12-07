@@ -96,7 +96,7 @@ class RuntimeDependencyContractTests(unittest.TestCase):
             if line.split("#", 1)[0].strip()
         }
         self.assertTrue({"python-slugify", "humanize", "scipy",
-                         "python-dateutil"} <= names)
+                         "python-dateutil", "tulip-python"} <= names)
         self.assertNotIn("slugify", names)
         path = ROOT / "text_category_profiler/pipeline/DataConverter_utils.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
