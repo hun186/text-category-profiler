@@ -15,7 +15,7 @@
 
 *Explainable Document Recommendation through Hierarchical Taxonomy Graphs and Segment-Level Text Composition Analysis*（融合階層式類別圖譜與文本組成分析之可解釋文件推薦方法）。
 
-- 作者提供的 Zenodo DOI：[10.5281/zenodo.24911283](https://doi.org/10.5281/zenodo.24911283)；作者已回報上傳，公開生效與上傳檔案仍待獨立核對。
+- [Zenodo 研究成果頁面](https://zenodo.org/records/24911283)：依作者提供的頁面截圖，2026-12-07 正式發布（Published）、公開存取（Open）。版本 DOI：[10.5281/zenodo.24911283](https://doi.org/10.5281/zenodo.24911283)；所有版本 DOI：[10.5281/zenodo.24911282](https://doi.org/10.5281/zenodo.24911282)。外部 API、授權與實際檔案雜湊仍待獨立核對。
 - [研究成果索引](research/README.md)｜[引用資訊](CITATION.cff)｜[版本與 Release 紀錄](research/publication_history.md)。
 - 技術研究報告，未經同儕審查；歷史模型效能為作者提供的觀察，非獨立重現的結果。報告版本不等於程式版本。
 

@@ -24,7 +24,7 @@
 
 ## Durable Outcomes
 
-**Research archive:** **研究成果 TRR-001（2026-12-07）：** 作者 James Chen（Independent Researcher）授權專案建立中英文技術研究報告 v1.3 的引用及典藏索引，見 `research/README.md`、`CITATION.cff`、`research/publication_history.md`。Zenodo DOI `10.5281/zenodo.24911283` 由作者提供且作者回報已上傳；公開 DOI、實際發布日期、授權及上傳 PDF 雜湊未獨立確認。ZIP 與單獨 PDF 存在兩組雜湊，詳 `research/TRR-001/file-integrity.md`；不得將任一組當作 Zenodo 驗證結果。研究報告非同儕審查，歷史四百萬片段、92–97% 整體準確度與新增細類 50–200 片段／50–80% 準確度為作者觀察，指標口徑及原始實驗證據待核；不能寫成已重現 Macro-F1。後續可累積真實訓練與推薦效益證據，不改現行模型／WorkPool／資料邊界。Release 待合併、核對及實際建立，不等於軟體發版。
+**Research archive:** **研究成果 TRR-001（2026-12-07）：** 作者 James Chen（Independent Researcher）授權專案建立中英文技術研究報告 v1.3 的引用及典藏索引，見 `research/README.md`、`CITATION.cff`、`research/publication_history.md`。依作者提供 Zenodo 頁面截圖，2026-12-07 已 Published、Open、Report v1.3；版本 DOI `10.5281/zenodo.24911283`、Concept DOI `10.5281/zenodo.24911282`，頁面 `https://zenodo.org/records/24911283`。外部解析、作者姓／名欄位、affiliation、授權及上傳 PDF 雜湊仍待獨立確認。ZIP 與單獨 PDF 存在兩組雜湊，詳 `research/TRR-001/file-integrity.md`；不得將任一組當作 Zenodo 驗證結果。研究報告非同儕審查，歷史四百萬片段、92–97% 整體準確度與新增細類 50–200 片段／50–80% 準確度為作者觀察，指標口徑及原始實驗證據待核；不能寫成已重現 Macro-F1。後續可累積真實訓練與推薦效益證據，不改現行模型／WorkPool／資料邊界。PR #443 已合併 `6486c02e3d9a236a667f0d9f9a35494ed5ca88b4`，前後 Hosted CI 各 22/22 PASS、正式 Codex Review CLEAN；Release 尚未建立，不等於軟體發版。
 
 1. Root configuration 已由 frozen `PipelinePlan` 與明確 runtime activation 隔離，import 不解析 process argv 或啟動 filesystem/process runtime。
 2. Root execution 由 `LegacyShellProcessRunner` 保留 `shell=True` invocation，只有 root-owned `RootFailFastPolicy` 套用 fail-fast；Stage 2／4 call-site policies 刻意不同。
