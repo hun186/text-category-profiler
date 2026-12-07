@@ -18,7 +18,6 @@ configure_pytorch_transformers_backend()
 
 import setproctitle
 import torch
-import re
 import math
 import json
 import platform
@@ -52,6 +51,7 @@ from text_category_profiler.pipeline.TCF_utils import ClassfierOptionParser
 from text_category_profiler.diagnostics.device import report_classifier_device
 from text_category_profiler.pipeline.TCF_utils import datasetDirOutputDirPickers
 from text_category_profiler.pipeline.TCF_utils import get_base_model_checkpoint
+from text_category_profiler.pipeline.TCF_utils import inspect_pytorch_output_candidate
 from text_category_profiler.data.DB_utils import sqlite3Query
 from text_category_profiler.core.model_paths import resolve_local_model_directory
 from text_category_profiler.pipeline.TextClassfier_utils import getTopicLabelList
@@ -284,10 +284,12 @@ def trainModel():
 
 def PredictSamples(ActiveHTCZeroshot=False):
     print(f"Start to predicting samples, the outputDir is {outputDir}")
-    r = re.compile(r"^checkpoint-\d{1,}$")
-    finetuned_checkpoint = list(filter(r.match, os.listdir(outputDir)))
-    finetuned_checkpoint = sorted(finetuned_checkpoint, reverse=True)[0]
-    finetuned_checkpoint = os.path.join(outputDir,finetuned_checkpoint)
+    inspection = inspect_pytorch_output_candidate(outputDir)
+    if not inspection.usable:
+        raise ValueError(f"No usable PyTorch checkpoint in {outputDir}: "
+                         f"{inspection.rejection_reason}")
+    finetuned_checkpoint = os.path.join(outputDir, inspection.checkpoint)
+    print(f"Selected fine-tuned checkpoint: {finetuned_checkpoint} ({inspection.model_file})")
     
     device = 0 if torch.cuda.is_available() else -1
     report_classifier_device(torch)
