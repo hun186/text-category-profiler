@@ -8,6 +8,8 @@
 | --- | --- | --- | --- | --- |
 | [`memory-focus-history-2026-10-31.md`](memory-focus-history-2026-10-31.md) | 2026-10-27～10-31 既有 Current Focus 33 筆歷史詳細記錄（部分 PR 原標 Pending，須以 GitHub 重查） | 2026-10-31 | `.codex/memory.md` | 追溯已取代的 PR 設計與交接細節，不作 current-state 證據 |
 
+| [`memory-focus-stage-writers-2026-11.md`](memory-focus-stage-writers-2026-11.md) | Stage 4 history preview and BL-001 stage writer handoffs (#212/#213/#216/#217/#220/#199/#239) | 2026-12-07 | `.codex/memory.md` | Historical writer/GUI evidence; active blockers retained in memory/backlog |
+
 ## 歸檔原則
 
 - 優先移動條目，不反覆複製整份 active 文件快照。
