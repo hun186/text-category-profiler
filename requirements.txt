@@ -10,6 +10,8 @@
 # Core data processing
 numpy
 pandas
+scipy  # Shared entropy and similarity utilities
+python-dateutil  # Shared date arithmetic
 openpyxl
 xlsxwriter
 pytz  # Explicit DB_utils import; pandas versions may not install it transitively
@@ -21,11 +23,13 @@ GPUtil  # GPU utilities imported by text_category_profiler.core.utilities
 setproctitle
 tqdm
 version-parser
+humanize  # Shared memory usage reporting
 
 # Text and document helpers
 six  # Existing legacy WordPiece tokenizer Unicode compatibility
 beautifulsoup4
 html2text
+python-slugify  # DataConverter filename normalization
 jieba
 opencc-python-reimplemented
 python-docx
