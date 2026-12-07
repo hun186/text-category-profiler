@@ -10,6 +10,8 @@
 # Core data processing
 numpy
 pandas
+scipy  # Shared entropy and similarity utilities
+python-dateutil  # Shared date arithmetic
 openpyxl
 xlsxwriter
 pytz  # Explicit DB_utils import; pandas versions may not install it transitively
@@ -21,11 +23,13 @@ GPUtil  # GPU utilities imported by text_category_profiler.core.utilities
 setproctitle
 tqdm
 version-parser
+humanize  # Shared memory usage reporting
 
 # Text and document helpers
 six  # Existing legacy WordPiece tokenizer Unicode compatibility
 beautifulsoup4
 html2text
+python-slugify  # DataConverter filename normalization
 jieba
 opencc-python-reimplemented
 python-docx
@@ -35,6 +39,7 @@ zhconv
 dash
 comm>=0.2.3  # Dash import outside Jupyter requires a non-raising default Comm
 dash-bootstrap-components
+colorlover  # Stage 4 table heatmap color palettes
 dash-pivottable
 dash-uploader
 dash-cytoscape  # On-demand same-port lightweight taxonomy graph
@@ -45,6 +50,10 @@ jaal-topology-viewer @ git+https://github.com/hun186/jaal-topology-viewer.git@47
 flask
 matplotlib
 networkx
+# Linux x86-64: 6.1.0 reproducibly SIGILLs during plugin import on EPYC 7763.
+# Paired native/Layer A evidence: Actions run 47789742695. Keep other platforms unchanged.
+tulip-python==6.0.0; sys_platform == "linux" and platform_machine == "x86_64"
+tulip-python; sys_platform != "linux" or platform_machine != "x86_64"
 plotly
 seaborn
 

@@ -1151,6 +1151,7 @@ def Build_Pred_Block(
             #id="Sunburst-graph",
             id="S1",
             figure=LevelDVisProcessor(
+                VisOutputSubDir=os.path.join(datasetDir, "LDVisual_"),
                 df=PredsDF_S1,
                 #method="sunburst",
                 method="treemap",
@@ -1165,6 +1166,7 @@ def Build_Pred_Block(
                 #id="Sunburst-graph",
                 id="S2",
                 figure=LevelDVisProcessor(
+                    VisOutputSubDir=os.path.join(datasetDir, "LDVisual_"),
                     df=PredsDF,
                     method="treemap",
                     #method="treemap",
@@ -1202,6 +1204,7 @@ def Build_Twins_Block(df):#, TwinsColorDict):
     return [dcc.Graph(
                     id="S3",
                     figure=LevelDVisProcessor(
+                        VisOutputSubDir=os.path.join(datasetDir, "LDVisual_"),
                         df=df,
                         #method="sunburst",
                         method="treemap",
@@ -1397,6 +1400,7 @@ def Build_PerformanceTable(df):
             #id="Sunburst-graph",
             id="S1",
             figure=LevelDVisProcessor(
+                VisOutputSubDir=os.path.join(datasetDir, "LDVisual_"),
                 df=PredsDF_S1,
                 #method="sunburst",
                 method="treemap",
@@ -1410,6 +1414,7 @@ def Build_PerformanceTable(df):
                 #id="Sunburst-graph",
                 id="S2",
                 figure=LevelDVisProcessor(
+                    VisOutputSubDir=os.path.join(datasetDir, "LDVisual_"),
                     df=PredsDF,
                     method="treemap",
                     #method="treemap",
