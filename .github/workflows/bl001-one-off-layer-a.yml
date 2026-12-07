@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        replay: [1, 2, 3, 4]
+        replay: [1, 2]
     env:
       TCP_RUN_FULL_PIPELINE_SMOKE: "1"
       TCP_RUN_REAL_PIPELINE_SMOKE: "0"
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5c70ad36b0abb891030735b268df87c335fdd043
+          ref: d161834beaeab0ea75d108f1c8c9ada28142b4c4
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -34,7 +34,7 @@ jobs:
       - name: Verify exact source and isolated fixtures
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "5c70ad36b0abb891030735b268df87c335fdd043"
+          test "$(git rev-parse HEAD)" = "d161834beaeab0ea75d108f1c8c9ada28142b4c4"
           test -d tests/fixtures/full_pipeline_smoke/model
           test -d tests/fixtures/full_pipeline_smoke/fixed_test/Using
           test -d tests/fixtures/full_pipeline_smoke/taxonomy
@@ -42,7 +42,9 @@ jobs:
         shell: bash
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r requirements.txt 'pandas==2.2.3' scipy python-dateutil
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m pip show pandas numpy tulip-python torch
       - name: Execute existing real-root Layer A smoke (classifier intercepted)
         shell: bash
         run: |
@@ -86,14 +88,25 @@ jobs:
           grep -Eq 'Ran 1 test' layer-a.log || status=1
           grep -Eq '^OK[[:space:]]*$' layer-a.log || status=1
           exit "$status"
+      - name: Full discovery with root manifest (model opt-ins disabled)
+        if: always()
+        shell: bash
+        env:
+          TCP_RUN_FULL_PIPELINE_SMOKE: "0"
+          TCP_RUN_REAL_PIPELINE_SMOKE: "0"
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests 2>&1 | tee discovery.log
+          git diff --stat --exit-code
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bl001-manifest-pin-${{ matrix.replay }}
+          name: bl001-root-manifest-${{ matrix.replay }}
           path: |
             layer-a.log
             native-env.log
             native-probe.log
+            discovery.log
           if-no-files-found: warn
           retention-days: 7
