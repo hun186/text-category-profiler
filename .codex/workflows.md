@@ -25,7 +25,7 @@
 
 | 用途 | 命令 | 工作目錄 | 狀態／最後查證 |
 | --- | --- | --- | --- |
-| 安裝／同步依賴 | `python -m pip install -r requirements.txt` | repository root | Command documented；未在容器執行，因會下載/安裝大量 ML dependencies |
+| 安裝／同步依賴 | `python -m pip install -r requirements.txt` | repository root | 2026-12-08 Hosted Linux CPU Python 3.11 run `47864656796`：先安裝 host-appropriate CPU torch，再依根 requirements 安裝，不額外固定 pandas；2/2 pip check、Layer A 及 full discovery PASS。非 Windows／GPU 安裝驗收 |
 | 啟動主流程 | `python TCFMain.py --WeiTechworkIDPath <path> --WeiTechWorkPoolPATH <path> -p 8099999 -TRVHost False -task SDSMS_Prediction` | repository root | Command shape verified from `TCFMain.py` comments；會讀寫資料，初始化未執行 |
 | 生產資源診斷 | `python TCFMain.py --doctor` | repository root | Activation-free、read-only preflight；無 FAIL 時 exit 0，缺少本機模型／FixedTest／TopicTree／PyTorch 時會指出 failure boundary 並 non-zero |
 | CUDA 必要診斷 | `python TCFMain.py --doctor --require-cuda` | repository root | 與一般 Doctor 相同，但 CUDA unavailable 為 FAIL；availability 不等於 classifier GPU execution evidence |
@@ -81,7 +81,7 @@
 | Format | 待確認，禁止執行 | repository root | Unverified |
 | Lint | 待確認，禁止執行 | repository root | Unverified |
 | Type check | 待確認，禁止執行 | repository root | Unverified |
-| Lightweight discovery | `python -m unittest discover -s tests` | repository root | Canonical discovery entry；Layer A／B modules 未 opt in 時明確 SKIP。PR #145 Hosted Python 3.11 全新 targeted test dependencies 下已實跑 912 tests、OK（2 opt-in SKIP），證據 GitHub Actions run `41024022467`；`GPUtil`、`pymongo`、`elasticsearch`、`pytz` 均明確安裝，但未驗收完整 root requirements 安裝或真實模型／H100／WorkPool |
+| Lightweight discovery | `python -m unittest discover -s tests` | repository root | Canonical discovery entry；Layer A／B modules 未 opt in 時明確 SKIP。PR #145 Hosted Python 3.11 全新 targeted test dependencies 下已實跑 912 tests、OK（2 opt-in SKIP），證據 GitHub Actions run `41024022467`；`GPUtil`、`pymongo`、`elasticsearch`、`pytz` 均明確安裝，；後續 full root manifest Linux CPU run `47864656796` 每組 2173 tests（2150 PASS、23 SKIP、0 FAIL），仍不代表真實模型／H100／Windows／WorkPool 驗收 |
 | 完整 test suite | 待確認，禁止執行 | repository root | Unverified：未找到 CI 或 canonical test command |
 
 ## 驗證矩陣
