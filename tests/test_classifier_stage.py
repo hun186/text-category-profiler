@@ -275,6 +275,59 @@ class ClassifierStageTests(unittest.TestCase):
         for callback in (wait, finalize, handoff):
             callback.assert_not_called()
 
+    @staticmethod
+    def _load_artifact_waiter(sleep):
+        path = Path(__file__).resolve().parents[1] / "text_category_profiler/core/utilities.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        function = next(node for node in tree.body
+                        if isinstance(node, ast.FunctionDef)
+                        and node.name == "WaitUntilFileIsStable")
+        namespace = {"os": os, "Path": Path, "time": Namespace(sleep=sleep),
+                     "MPlogger": MagicMock()}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"),
+             namespace)
+        return namespace["WaitUntilFileIsStable"]
+
+    def test_classifier_artifact_missing_timeout_stops_handoff(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready = Path(directory) / "work_rdy_for_RunClassfier"
+            ready.mkdir()
+            running = ready.with_name("work_is_running_RunClassfier")
+            artifact = running / "test_results.tsv"
+            waiter = self._load_artifact_waiter(lambda _: None)
+            plan = ClassifierPlan(args(), str(ready), "/m", "torch", "pytorch")
+            finalize, handoff = MagicMock(), MagicMock()
+            with self.assertRaisesRegex(TimeoutError, "has not been present"):
+                run_classifier_stage(
+                    plan, system=lambda _: 0, result_files=[str(artifact)],
+                    wait_until_stable=lambda path: waiter(
+                        path, WatchClockTime=1, WatchedTimeBound=1, raise_on_timeout=True),
+                    finalize=finalize, handoff=handoff)
+            self.assertTrue(running.is_dir())
+            finalize.assert_not_called()
+            handoff.assert_not_called()
+
+    def test_classifier_artifact_growth_timeout_is_not_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / "test_results.tsv"
+            artifact.write_bytes(b"initial")
+            def grow(_):
+                with artifact.open("ab") as handle:
+                    handle.write(b"x")
+            waiter = self._load_artifact_waiter(grow)
+            with self.assertRaisesRegex(TimeoutError, "has kept changing"):
+                waiter(str(artifact), WatchClockTime=1, WatchedTimeBound=1,
+                       raise_on_timeout=True)
+
+    def test_legacy_artifact_timeout_and_strict_stable_success_remain_compatible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / "test_results.tsv"
+            waiter = self._load_artifact_waiter(lambda _: None)
+            self.assertIsNone(waiter(str(artifact), WatchClockTime=1, WatchedTimeBound=1))
+            artifact.write_bytes(b"prediction")
+            self.assertIsNone(waiter(str(artifact), WatchClockTime=1, WatchedTimeBound=1,
+                                     raise_on_timeout=True))
+
     def test_test_success_handoffs_to_combine(self):
         plan = ClassifierPlan(args(), "/x_rdy_for_RunClassfier", "/m", "torch", "pytorch")
         result, _ = self._run(plan)
