@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 831b57a38d468019d31733082b890505e38643e5
+          ref: 8a1083be0f539436712bf2b0eb8c0720e17b4c4a
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -28,7 +28,7 @@ jobs:
       - name: Verify exact source and isolated fixtures
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "831b57a38d468019d31733082b890505e38643e5"
+          test "$(git rev-parse HEAD)" = "8a1083be0f539436712bf2b0eb8c0720e17b4c4a"
           test -d tests/fixtures/full_pipeline_smoke/model
           test -d tests/fixtures/full_pipeline_smoke/fixed_test/Using
           test -d tests/fixtures/full_pipeline_smoke/taxonomy
@@ -44,7 +44,7 @@ jobs:
           python -m unittest -v tests.test_full_pipeline_smoke 2>&1 | tee layer-a.log
           grep -Eq 'Ran 1 test' layer-a.log
           grep -Eq '^OK[[:space:]]*$' layer-a.log
-          git diff --exit-code
+          git diff --stat --exit-code
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
