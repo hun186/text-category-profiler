@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c4a4c994ee24f6f6f1e05e28519581efc2cfe6c9
+          ref: 5cea9b894f6a8ef119bd9f368f6af9c8bca22324
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -28,7 +28,7 @@ jobs:
       - name: Verify exact source and isolated fixtures
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "c4a4c994ee24f6f6f1e05e28519581efc2cfe6c9"
+          test "$(git rev-parse HEAD)" = "5cea9b894f6a8ef119bd9f368f6af9c8bca22324"
           test -d tests/fixtures/full_pipeline_smoke/model
           test -d tests/fixtures/full_pipeline_smoke/fixed_test/Using
           test -d tests/fixtures/full_pipeline_smoke/taxonomy
