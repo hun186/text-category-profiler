@@ -1,0 +1,39 @@
+TCP TECHNICAL RESEARCH REPORT NO. 001 — PUBLIC DEPOSIT CANDIDATE
+Not yet published. Author name and researcher status supplied by author. Confirm rights, license and final files before publication.
+
+Resource type: Publication / Report (technical research report; not peer reviewed)
+Title: Explainable Document Recommendation through Hierarchical Taxonomy Graphs and Segment-Level Text Composition Analysis
+Alternative title (Traditional Chinese): 融合階層式類別圖譜與文本組成分析之可解釋文件推薦方法
+Version: 1.3 (first public deposit candidate; internal document version)
+Creator type: Personal
+Given name: James
+Family name: Chen
+Display name: James Chen
+Affiliation: Independent Researcher (self-described; no institutional affiliation claimed)
+ORCID: [Optional; add only if verified by author]
+Publication date: [Actual date first made public; do not backdate]
+Languages: English; Chinese (Traditional)
+License: [Author to confirm after rights review; do not apply a license automatically]
+Funding: [Add only verified funding, if any]
+DOI: 10.5281/zenodo.24911283 (reserved by author; registered upon publication)
+DOI URL: https://doi.org/10.5281/zenodo.24911283
+Community: None required
+
+Description:
+Text Category Profiler (TCP) integrates segment-level text classification, hierarchical taxonomy graphs, graph-derived information utility scores, and explainable task-oriented document recommendation. A structural audit of the raw taxonomy edge set identifies 2,799 nodes, 3,270 unique directed edges and 443 multi-parent nodes. The report documents developer-reported historical observations of a corpus exceeding four million 256-token segments, classification accuracy of approximately 92–97% in most historical settings, and new-class accuracy of approximately 50–80% for selected fine-grained labels with 50–200 clean training segments. Historical metric definitions and test records remain to be verified; the report proposes controlled evaluation protocols rather than claiming independently reproduced experimental results. The English report is the primary file; the Traditional Chinese version is a companion translation. This technical report has not undergone peer review.
+
+Keywords:
+hierarchical text classification; taxonomy graph; text composition analysis; explainable recommendation; information scoring; data-centric AI; class imbalance; low-resource class expansion; natural language processing
+
+Files (DOI-bearing deposit candidates; confirm final content before publication):
+TCP_Technical_Research_Report_001_v1.3_EN.pdf (primary)
+TCP_Technical_Research_Report_001_v1.3_ZH.pdf (companion)
+
+GitHub archive plan (not yet executed):
+- Confirm repository visibility, authority to publish and absence of sensitive data.
+- Use a research/ directory for the reviewed report, source figures, and version notes.
+- Check for an existing root CITATION.cff before creating or updating it. Add verified authors, title, repository URL and DOI once the reserved DOI has been registered.
+- Publish a versioned release or documentation-only research release only after reviewing scope and permissions. Do not automatically archive a private repository or entire codebase.
+- Link the published DOI back to the repository and preserve file SHA-256 checksums.
+
+Do not upload training text, private logs, internal paths, model checkpoints or third-party material without rights review.
