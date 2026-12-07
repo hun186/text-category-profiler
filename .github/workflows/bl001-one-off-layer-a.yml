@@ -1,0 +1,55 @@
+name: BL-001 one-off Layer A isolated E2E
+on:
+  push:
+    branches: [test/bl001-layer-a-20261207]
+    paths: ['.github/workflows/bl001-one-off-layer-a.yml']
+permissions:
+  contents: read
+jobs:
+  layer-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TCP_RUN_FULL_PIPELINE_SMOKE: "1"
+      TCP_RUN_REAL_PIPELINE_SMOKE: "0"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      MPLBACKEND: Agg
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 483c61af6bf615a404beac8b955bccc1371ccecc
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify exact source and isolated fixtures
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "483c61af6bf615a404beac8b955bccc1371ccecc"
+          test -d tests/fixtures/full_pipeline_smoke/model
+          test -d tests/fixtures/full_pipeline_smoke/fixed_test/Using
+          test -d tests/fixtures/full_pipeline_smoke/taxonomy
+      - name: Install CPU runtime and declared dependencies
+        shell: bash
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt 'pandas==2.2.3' scipy python-dateutil
+      - name: Execute existing real-root Layer A smoke (classifier intercepted)
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest -v tests.test_full_pipeline_smoke 2>&1 | tee layer-a.log
+          grep -Eq 'Ran 1 test' layer-a.log
+          grep -Eq '^OK[[:space:]]*$' layer-a.log
+          git diff --exit-code
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bl001-layer-a-evidence
+          path: layer-a.log
+          if-no-files-found: warn
+          retention-days: 7
