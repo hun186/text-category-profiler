@@ -12,8 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: [old-first, new-first]
-        replay: [1, 2]
+        replay: [1, 2, 3, 4]
     env:
       TCP_RUN_FULL_PIPELINE_SMOKE: "1"
       TCP_RUN_REAL_PIPELINE_SMOKE: "0"
@@ -21,44 +20,49 @@ jobs:
       TRANSFORMERS_OFFLINE: "1"
       HF_DATASETS_OFFLINE: "1"
       MPLBACKEND: Agg
-      PYTHONFAULTHANDLER: "1"
-      PYTHONUNBUFFERED: "1"
+      PYTHONFAULTHANDLER: '1'
+      PYTHONUNBUFFERED: '1'
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8a1083be0f539436712bf2b0eb8c0720e17b4c4a
+          ref: 5c70ad36b0abb891030735b268df87c335fdd043
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Verify exact source and isolated fixtures
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "8a1083be0f539436712bf2b0eb8c0720e17b4c4a"
+          test "$(git rev-parse HEAD)" = "5c70ad36b0abb891030735b268df87c335fdd043"
           test -d tests/fixtures/full_pipeline_smoke/model
           test -d tests/fixtures/full_pipeline_smoke/fixed_test/Using
           test -d tests/fixtures/full_pipeline_smoke/taxonomy
-      - name: Install common CPU runtime
+      - name: Install CPU runtime and declared dependencies
+        shell: bash
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r requirements.txt 'pandas==2.2.3'
-      - name: Paired native compatibility and full Layer A
+          python -m pip install -r requirements.txt 'pandas==2.2.3' scipy python-dateutil
+      - name: Execute existing real-root Layer A smoke (classifier intercepted)
         shell: bash
-        env:
-          TEST_ORDER: ${{ matrix.order }}
         run: |
           set -o pipefail
-          mkdir -p "$RUNNER_TEMP/tulip-evidence"
-          evidence="$RUNNER_TEMP/tulip-evidence"
-          lscpu | tee "$evidence/cpu.log"
-          cat > "$evidence/probe.py" <<'NATIVE_PY'
+          status=0
+          {
+            lscpu | tee /dev/stderr
+            python -m pip show tulip-python
+            python -m pip freeze
+          } > native-env.log
+          python -c 'import importlib.metadata as m; assert m.version("tulip-python")=="6.0.0"' || status=1
+          python - <<'PY' 2>&1 | tee native-probe.log || status=1
           from text_category_profiler.visualization.tulip_graph_builder import BuildGraph, ClusterMetaNodeGraph
           edges = [("a", "b", 0.9), ("b", "c", 0.8), ("d", "e", 0.9), ("e", "f", 0.8)]
           groups = ClusterMetaNodeGraph(BuildGraph(edges), "Louvain")
           assert sorted(sorted(nodes) for nodes in groups.values()) == [["a", "b", "c"], ["d", "e", "f"]], groups
           print("NATIVE_LOUVAIN_PASS", groups)
-          NATIVE_PY
-          cat > "$evidence/e2e.py" <<'E2E_PY'
+          PY
+          e2e_status=0
+          python - <<'PY' 2>&1 | tee layer-a.log || e2e_status=$?
           import unittest
           from tests import test_full_pipeline_smoke as smoke
           original = smoke.format_failure
@@ -76,50 +80,20 @@ jobs:
               return report
           smoke.format_failure = diagnostic
           unittest.main(module=smoke, verbosity=2)
-          E2E_PY
-          python -m py_compile "$evidence/probe.py" "$evidence/e2e.py"
-          if [ "$TEST_ORDER" = old-first ]; then
-            versions=(6.0.0 6.1.0)
-          else
-            versions=(6.1.0 6.0.0)
-          fi
-          status=0
-          for version in "${versions[@]}"; do
-            echo "=== TULIP_VERSION $version ==="
-            if ! python -m pip install --no-deps --force-reinstall "tulip-python==$version"; then
-              echo "INSTALL_FAIL $version"
-              status=1
-              continue
-            fi
-            python -m pip freeze > "$evidence/$version-freeze.log"
-            if ! python -c 'import importlib.metadata as m,sys; assert m.version("tulip-python")==sys.argv[1]' "$version"; then
-              status=1
-              continue
-            fi
-            for probe in 1 2 3; do
-              echo "=== NATIVE_PROBE $version $probe ==="
-              probe_status=0
-              python - < "$evidence/probe.py" 2>&1 | tee "$evidence/$version-probe-$probe.log" || probe_status=$?
-              echo "PROBE_STATUS $version $probe $probe_status"
-              if [ "$probe_status" != 0 ]; then status=1; fi
-            done
-            e2e_status=0
-            python - < "$evidence/e2e.py" 2>&1 | tee "$evidence/$version-layer-a.log" || e2e_status=$?
-            echo "E2E_STATUS $version $e2e_status"
-            if [ "$e2e_status" != 0 ]; then status=1; fi
-            grep -Eq 'Ran 1 test' "$evidence/$version-layer-a.log" || status=1
-            grep -Eq '^OK[[:space:]]*$' "$evidence/$version-layer-a.log" || status=1
-            if ! git diff --stat --exit-code; then
-              echo "ROOT_INTEGRITY_FAIL $version"
-              exit 1
-            fi
-          done
+          PY
+          if [ "$e2e_status" != 0 ]; then status=1; fi
+          git diff --stat --exit-code || status=1
+          grep -Eq 'Ran 1 test' layer-a.log || status=1
+          grep -Eq '^OK[[:space:]]*$' layer-a.log || status=1
           exit "$status"
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bl001-paired-${{ matrix.order }}-${{ matrix.replay }}
-          path: ${{ runner.temp }}/tulip-evidence
+          name: bl001-manifest-pin-${{ matrix.replay }}
+          path: |
+            layer-a.log
+            native-env.log
+            native-probe.log
           if-no-files-found: warn
           retention-days: 7
