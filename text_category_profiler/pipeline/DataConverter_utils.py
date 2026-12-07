@@ -1,7 +1,7 @@
 import os
 import re
 import pandas as pd
-import slugify
+from slugify import slugify
 
 from text_category_profiler.core.utilities import CapWords
 from text_category_profiler.core.utilities import OSWALK
