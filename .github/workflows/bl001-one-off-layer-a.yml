@@ -65,16 +65,7 @@ jobs:
           PY
           git diff --stat --exit-code || status=1
           grep -Eq 'Ran 1 test' layer-a.log || status=1
-          grep -Eq '^OK[[:space:]]*
-      - name: Preserve test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: bl001-layer-a-evidence
-          path: layer-a.log
-          if-no-files-found: warn
-          retention-days: 7
- layer-a.log || status=1
+          grep -Eq '^OK[[:space:]]*$' layer-a.log || status=1
           exit "$status"
       - name: Preserve test evidence
         if: always()
