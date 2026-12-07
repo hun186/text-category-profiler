@@ -36,6 +36,9 @@ class FullPipelineSmokeTests(unittest.TestCase):
         before = _directory_entries(default_workpool)
         source_model = FIXTURES / "model"
         model_before = snapshot_regular_files(source_model)
+        legacy_chart_dir = ROOT / "LDVisual_all"
+        legacy_charts_before = snapshot_regular_files(legacy_chart_dir)
+        legacy_chart_dir_existed = legacy_chart_dir.exists()
         result = run_full_pipeline(
             SmokeConfig(
                 repository_root=ROOT,
@@ -82,12 +85,21 @@ class FullPipelineSmokeTests(unittest.TestCase):
                     f'SELECT COUNT(*) FROM "{tables[0][0]}"'
                 ).fetchone()[0]
             self.assertEqual(result_count, source_count, diagnostics)
+            chart_dir = workspace / "LDVisual_all"
+            for chart_name in ("['Src', 'pred_Type']_treemap.html",
+                               "['pred_Type', 'Src']_treemap.html"):
+                chart = chart_dir / chart_name
+                self.assertTrue(chart.is_file() and chart.stat().st_size > 0,
+                                diagnostics)
             visualization_log = workspace / "logs" / "Test_result_Vis.log"
             self.assertTrue(visualization_log.is_file(), diagnostics)
             self.assertEqual(_directory_entries(default_workpool), before, diagnostics)
         finally:
             try:
                 self.assertEqual(snapshot_regular_files(source_model), model_before)
+                self.assertEqual(legacy_chart_dir.exists(), legacy_chart_dir_existed)
+                self.assertEqual(snapshot_regular_files(legacy_chart_dir),
+                                 legacy_charts_before)
             finally:
                 cleanup_runtime_root(result.runtime_root, ROOT)
 
