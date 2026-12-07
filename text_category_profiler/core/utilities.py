@@ -917,7 +917,9 @@ def GetFileSize(FilePath):
 def WaitUntilFileIsStable(WatchedFN, 
                           WatchClockTime=3,
                           WatchedTimeBound=300, 
-                          logFile = "Watching_File_Log.txt"):
+                          logFile = "Watching_File_Log.txt", *,
+                          raise_on_timeout=False):
+    """Preserve legacy soft timeout unless the caller requires fail-closed waiting."""
     def GetFileSizeAndWait(WatchedTime,WatchClockTime):
         FileSize = Path(WatchedFN).stat().st_size
         time.sleep(WatchClockTime)
@@ -934,6 +936,8 @@ def WaitUntilFileIsStable(WatchedFN,
             MES = "File {} has not been present for {} secs. Abort watching.".format(
                 WatchedFN,WatchedTime)
             MPlogger().logW(MES,logFile=logFile)
+            if raise_on_timeout:
+                raise TimeoutError(MES)
             return
     #監控檔案大小是否有變更。
     WatchedTime = 0
@@ -948,6 +952,8 @@ def WaitUntilFileIsStable(WatchedFN,
                 WatchedFN,WatchedTime)
             MES += f"FileSize is {FileSize}"
             MPlogger().logW(MES,logFile=logFile)
+            if raise_on_timeout:
+                raise TimeoutError(MES)
             return
 
 def ExtractRar(InputFN, output_dir="."):

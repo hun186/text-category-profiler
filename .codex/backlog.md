@@ -35,6 +35,13 @@
 - 最終統一入口提供「訓練後評估」與「選已訓練模型進行自助分析」兩種使用情境。沿用完整 Stage 4 分析/篩選/排序/分頁/圖表/Jaal/既有結果檢視；先小範圍對照驗收再切換，保留舊路徑直到功能及資料遷移經核准。UI 框架優先評估現有 Dash，具體資料庫/認證/部署設計留待實作期決策。
 - 完成條件：同模型與輸入下新舊有效結果等價、歷史任務重啟可重開、多使用者或隔離 session 權限測試、併發/取消/失敗狀態、惡意 archive/資源限制防護、原檔不變、完整 Stage 4 真實使用及 Windows/Linux 驗收；不得因 Web 中控臺出現即宣稱所有分析或正式部署完成。
 
+### BL-001 2026-12-07 既有正確性收尾（main `83a6be8c6896cca7b046a474cfb4ccea5ea25072`）
+
+- Owner-approved #444 merged `7028cb73ba20fa058c5047ffacc8a6d86b3c8f56` (21/21 workflows/checks, formal Review CLEAN); BL-003/004 Accepted, IDEA-001 candidate, no implementation.
+- #446 merged `4a28aba4e5e1ad41aabb6c7ce6c210dd37c8b633` (5/5 workflows, 6/6 checks, Review CLEAN); production PredictSamples delegates to existing numeric checkpoint inspector, single nonempty supported weights only, not tensor integrity. Dual-OS run 47742659991.
+- #447 merged `83a6be8c6896cca7b046a474cfb4ccea5ea25072` (24/24 workflows, 26/26 checks, Review CLEAN); nonzero shell status/launch exception stops Stage 2 before wait/finalize/handoff, preserves running workspace. Dual-OS run 47743059255. All three reviewed changed-file trees verified against merged tree and unrelated main blobs retained. No GPU/real WorkPool/deployment acceptance.
+- Follow-up candidate: legacy WaitUntilFileIsStable logs missing/growing artifact timeout and returns normally, so Stage 2 opts into explicit TimeoutError. Preserve original wait timing and legacy soft behavior elsewhere. Size stability is not proof of content completeness or background child completion. Candidate CI/Review not yet confirmed; no automatic cleanup or retry. Keep BL-001/002 In Progress and defer BL-003/004.
+
 ### BL-001 結構進度快照｜2026-11-24
 
 - 近期 #323～#334 對 root/Stage 1～4/Work-ID 的生命周期安全與輸入/備份路徑採不覆寫、不自動修復策略；#333 修正 root 階段呼叫共用 mutable `exeTimeDict` 的結構問題。
