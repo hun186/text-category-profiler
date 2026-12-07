@@ -16,6 +16,8 @@ jobs:
       TRANSFORMERS_OFFLINE: "1"
       HF_DATASETS_OFFLINE: "1"
       MPLBACKEND: Agg
+      PYTHONFAULTHANDLER: "1"
+      PYTHONUNBUFFERED: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
     steps:
       - uses: actions/checkout@v4
@@ -41,10 +43,39 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest -v tests.test_full_pipeline_smoke 2>&1 | tee layer-a.log
-          grep -Eq 'Ran 1 test' layer-a.log
-          grep -Eq '^OK[[:space:]]*$' layer-a.log
-          git diff --stat --exit-code
+          status=0
+          python -u - <<'PY' 2>&1 | tee layer-a.log || status=$?
+          import unittest
+          from tests import test_full_pipeline_smoke as smoke
+          original = smoke.format_failure
+          def diagnostic(result):
+              report = original(result, tail_lines=500)
+              if result.returncode != 0 or result.timed_out:
+                  for workspace in result.workspaces:
+                      for name in ("Test_result_Vis.log", "Exception.log", "similarity.log"):
+                          path = workspace / "logs" / name
+                          if path.is_file() and not path.is_symlink():
+                              with path.open("rb") as stream:
+                                  stream.seek(max(0, path.stat().st_size - 32768))
+                                  tail = stream.read(32768).decode("utf-8", errors="replace")
+                              report += "\n--- " + name + " (bounded tail) ---\n" + tail
+              return report
+          smoke.format_failure = diagnostic
+          unittest.main(module=smoke, verbosity=2)
+          PY
+          git diff --stat --exit-code || status=1
+          grep -Eq 'Ran 1 test' layer-a.log || status=1
+          grep -Eq '^OK[[:space:]]*
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bl001-layer-a-evidence
+          path: layer-a.log
+          if-no-files-found: warn
+          retention-days: 7
+ layer-a.log || status=1
+          exit "$status"
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
