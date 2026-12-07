@@ -49,6 +49,7 @@ jaal-topology-viewer @ git+https://github.com/hun186/jaal-topology-viewer.git@47
 flask
 matplotlib
 networkx
+tulip-python  # Stage 4 native Louvain similarity clustering
 plotly
 seaborn
 
