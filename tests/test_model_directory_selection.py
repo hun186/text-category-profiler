@@ -226,23 +226,15 @@ class ModelDirectorySelectionTests(unittest.TestCase):
                 retry_message,
             )
 
-    def test_tf15_candidate_summary_remains_visible(self):
+    def test_retired_tf15_candidate_is_not_selected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / "output_20260919195120_TF15Bert"
             output.mkdir()
             (output / "model.meta").write_bytes(b"model")
             self.args.ModelType = "TF15Bert"
-            displays = []
-            self.module.summarize_sequence = lambda values, limit: str(list(values))
-            self.module.key_values = lambda title, items, **_: displays.append(
-                (title, dict(items))
-            )
-
-            self.assertEqual(self.make_picker(root).Pick_outputDir(), str(output))
-
-            summary = dict(displays)["Model directory candidates"]
-            self.assertIn(output.name, summary["latest"])
+            with self.assertRaisesRegex(ValueError, "Unsupported ModelType"):
+                self.make_picker(root).Pick_outputDir()
 
     def test_explicit_model_override_remains_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:

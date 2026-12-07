@@ -414,23 +414,16 @@ class ListCutPicker:
         return res
     
 def CapWords(s, ignorePreposition = True):
-    #print("CapWords", s)
-    if all([ignorePreposition,
-            s in ["and","of","to","on","above","below","under",
-                  "at","a","an","the"],
-            ]):
-        return s
-    else:
-        lst = [word[0].upper() + word[1:] for word in s.split()]
-        return " ".join(lst)
+    from text_category_profiler.text.pattern_matching import CapWords as shared
+    return shared(s, ignorePreposition=ignorePreposition)
         
 
 
 
 
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
-    #return datetime.datetime.now().strftime(format=FMT)
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 def timeRelative(
         start=timeNow(),
         inputFMT = "%Y%m%d%H%M%S",
@@ -514,8 +507,8 @@ def ShowElapsedTime(start_time=None):
     
     
 def ShowStepCostTime(start_time, JobName = ""):
-    elapsed_time = time.time() - start_time
-    print("It cost {:.4f} seconds for this job {}".format(elapsed_time, JobName)) 
+    from text_category_profiler.core.timing import show_step_cost_time
+    return show_step_cost_time(start_time, JobName, time)
 
 
 def countdown_pause(seconds):
@@ -565,20 +558,10 @@ def ShowLenOfValuesOfDict(mydict,Name=None):
         print(f"{key}: {len(mydict[key])}")
     print('-'*50)
     
-def UniqueList(InputList):
-    result = []
-    for x in InputList:
-        if x not in result:
-            result.append(x)
-        else:
-            continue
-    return result
-def ListDiff(List1,List2):#Output:List1-List2
-    s = set(List2)
-    return [x for x in List1 if x not in s]
+from text_category_profiler.core.collection_utils import UniqueList
+from text_category_profiler.core.collection_utils import ListDiff
 
-def ListCap(List1,List2):#Output:List1 intersect List2
-    return list(set(List1) & set(List2))
+from text_category_profiler.core.collection_utils import ListCap
 
 def ListFill(Number, ChoiceList): #range(n) (0,1,2,3,...,n-1)
     n = Number
@@ -620,24 +603,7 @@ def flattenTest():
     print(f"Are the two answers the same? {flattenListOld(t)==flattenList(t)}")
 #flattenTest()
     
-def SplitList(data, nChunks = 2):
-    result = []
-    nElemInSubList = int(len(data)/nChunks)
-    cong = len(data) % nChunks
-    #if len(data) % nChunks != 0:
-        #nElemInSubList += 1
-    for i in range(nChunks):
-        if i <= cong-1:
-            chunk = data[0:nElemInSubList+1]
-            data = data[nElemInSubList+1:]
-        else:
-            chunk = data[0:nElemInSubList]
-            data = data[nElemInSubList:]
-        result.append(chunk)
-    return result
-    return [
-        data[x:x+nElemInSubList] 
-        for x in range(0, len(data), nElemInSubList)]
+from text_category_profiler.core.collection_utils import SplitList
 
 def safe_set(x):
     """
@@ -816,19 +782,7 @@ def LinkFiller(Link, CtrlPath, SpecLinkFiller=None):
             Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def BackUp(FileName):
     if "." in FileName:
@@ -860,15 +814,8 @@ class strQ2BConverter:
 '''
         
 def hasher(data, method="sha512"):
-    m = getattr(hashlib, method)()
-    if data == None:
-        return None
-    try:
-        m.update(data)
-    except:
-        data = data.encode('utf-8')
-        m.update(data)
-    return m.hexdigest()
+    from text_category_profiler.core.hashing import digest
+    return digest(data, method, hashlib)
 
 
 class FileHashDictBuilder:
@@ -904,8 +851,7 @@ def removeStrSuffix(inpStr, suffix):
 def wrap(s, w, pieceUBD = math.inf):
     return [s[i:i + w] for i in range(0, min(len(s),pieceUBD*w), w)]
 
-def OffsetWrap(s, StartOffset, ChunkUnit):
-    return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+from text_category_profiler.core.collection_utils import OffsetWrap
 
 def split_text_by_line_and_length(text, max_length):
     """
@@ -945,8 +891,7 @@ def split_text_by_line_and_length(text, max_length):
 
     return chunks
 
-def atoi(text):
-    return int(text) if text.isdigit() else text
+from text_category_profiler.core.collection_utils import atoi
 
 def getLineOfMaxLen(strX):
     #NumberTypes = (types.IntType, types.LongType, types.FloatType, types.ComplexType)
@@ -962,18 +907,9 @@ def getLineOfMaxLen(strX):
     MaxLen = max(Lens)
     return [x for x in Lines if len(x) == MaxLen]
 
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
+from text_category_profiler.core.collection_utils import natural_keys
 
-def removekey(d, key):
-    r = dict(d)
-    del r[key]
-    return r
+from text_category_profiler.core.collection_utils import removekey
 
 def GetFileSize(FilePath):
     return Path(FilePath).stat().st_size

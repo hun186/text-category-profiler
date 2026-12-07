@@ -205,10 +205,12 @@ from BertScript.Test_result_Vis_utils import BinMissionVerifier
 #from Test_result_Vis_utils import VisDfToRowTagsList
 #from Test_result_Vis_utils import BuildClassesPivotTable
 from BertScript.class_table_metadata import load_class_table
+from text_category_profiler.pipeline.configuration import (load_prepared_taxonomy, prepared_taxonomy_paths)
+from ClassesTree.Visualization.embedded_tree import graph_from_edges
 from BertScript.embedded_tree_panel import build_tree_panel, register_tree_callbacks
-from BertScript.jaal_original_panel import build_original_jaal_panel, register_original_jaal
+from BertScript.jaal_original_panel import build_original_jaal_panel, register_original_jaal, router as original_jaal_router
 
-ClassTable = load_class_table()
+DEFAULT_CLASS_TABLE = ClassTable = load_class_table()
 from BertScript.VisParameters import SimilarPiecesExemptMethod
 from BertScript.VisParameters_Format import MT_style_cell,MT_style_cell_conditional
 from BertScript.VisParameters_Format import Colortable_style_cell,Colortable_style_cell_conditional,Colortable_style_header
@@ -1879,7 +1881,7 @@ def FilteredDF_update(
     #df =  pd.read_json(df_json, orient='split')
     DFPreambleColsFN = DF_OPTFN+".sql3"
     if os.path.isfile(DFPreambleColsFN):
-        df = dfFromSQLite3(DFPreambleColsFN)
+        df = dfFromSQLite3(DFPreambleColsFN, tableList="sampleSrc")
     else:
         df =  pd.read_json(df_json, orient='split')
     
@@ -2017,7 +2019,7 @@ def ChunkDF_update(
     #df_json = df.to_json(date_format='iso', orient='split')
     FilteredPreambleColsFN = FilteredDF_OPTFN+".sql3"
     if os.path.isfile(FilteredPreambleColsFN):
-        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN)
+        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN, tableList="sampleSrc")
     else:
         FilteredDF =  pd.read_json(FilteredDF_json, orient='split')
 
@@ -2132,7 +2134,7 @@ def table_update(
     #df =  pd.read_json(df_json, orient='split')
     FilteredPreambleColsFN = FilteredDF_OPTFN+".sql3"
     if os.path.isfile(FilteredPreambleColsFN):
-        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN)
+        FilteredDF = dfFromSQLite3(FilteredPreambleColsFN, tableList="sampleSrc")
     else:
         FilteredDF =  pd.read_json(FilteredDF_json, orient='split')
     #PartColDF =  pd.read_json(PartColDF_json, orient='split')
@@ -3198,6 +3200,7 @@ def serve_layout():
 
 
 def _run_visualization_application(running_workspace, plan):
+    global ClassTable
     global ACPort, AutoISlbd, AutoISubd, AutoSelectSubTopics, BMKeys, BertDatasetSubDir, Build_Finished_Task_Block, Build_Upload_Block, CMD, ColPosDict, ColorDF, ColorDF_json, ColorDict, Colortable_style_data_conditional, CountArticleComposition, CutRange, DF_ALL_OPTFN, DF_ALL_PreambleColsFN, DF_All_sql3File, ExemptLabelList, FN, FileLabelList, FileListPat, FilteredDF, FilteredDF_json, FixedTestDir, FixedTestFileBound, ISMarks, InfoScoreSumLowerBound, InfoScoreSumUpperBound, InfoScoreTable, Initial_InfoScore_Range_Bar, InputXLS, KeyWordDataArray, LabelList, LenSrcList, ListOnlyOccuringLabels, MES, MPLOGGER, MissionDataArray, OfferingDir, OnlyLettersDigitsLabels, PAGE_SIZE, ParTopicsDict, PatList, PiecesBound, PreambleCols, PreambleColsDefault, SelectedFNPatList, ShowingFile, SimilarityMethod, SrcList, SubTopicsDict, SumFileDict, SumOptPath, SumPath, SumText, SystemMessage, TextSummarization, TreeBaseFNList, TwinGroup, TwinsAfterSort, TwinsColorDict, TwinsHighScoreNoUBD, UploadedFilename, VDDFSortParams, VDT_DFBuilder, VisDatatable_page_action, VisSelfFinishedState, WeiTechFormatJob, args, cms, colorIndex, cols, controls1, controls2, ct, current_page, current_page_max, datasetDir, df, df_json, file, freeGPUmemReq, hide_dir_setting, hostIP, key, label, line, loadPreComputed_DF_ALL, logfile, misBin, mission, modelType, nFigs, nLeftFileChunk, nProcess, nSamples, nScoringSegUPD, new_WeiTechFormatInputPATH, new_WeiTechFormatOutputPATH, outputDir, page_current, query, r, selFLDir, selFLDirList, selFN, selFNList, selectedLabels, selectedLabels_json, sql3File, sqlCols, start_time, style_cell, style_cell_conditional, style_data_conditional, tN, tooltip_data, tpcTree, x, y
     BertDatasetSubDir = running_workspace
     outputDir = plan.output_dir
@@ -3355,8 +3358,20 @@ def _run_visualization_application(running_workspace, plan):
     #InfoScoreTable = BuildInfoScoreTable(
         #TreeFile,OnlyLettersDigitsLabels,OutputPath = datasetDir)
 
-    TreeBaseFNList = ["TopicTree.csv","TopicTree_AK4.csv"]
-    tpcTree = LoadTree(TreeBaseFNList)
+    prepared = load_prepared_taxonomy(args, tree_loader=LoadTree,
+                                      class_loader=load_class_table)
+    if prepared is None:
+        TreeBaseFNList = ["TopicTree.csv","TopicTree_AK4.csv"]
+        tpcTree = LoadTree(TreeBaseFNList)
+        ClassTable = DEFAULT_CLASS_TABLE
+    else:
+        tpcTree, ClassTable = prepared
+        TreeBaseFNList = [name.strip() for name in args.TopicTreeFiles.split(",")]
+        graph = graph_from_edges(tpcTree)
+        tree_files, class_path = prepared_taxonomy_paths(args)
+        original_jaal_router.configure_prepared(graph, tree_files, class_path)
+        app.server.config["TCF_PREPARED_GRAPH"] = graph
+        app.server.config["TCF_PREPARED_METADATA"] = ClassTable
     InfoScoreTable = BuildInfoScoreTable(
             tpcTree = tpcTree,OnlyLettersDigitsLabels=False,
             OutputPath = BertDatasetSubDir)
@@ -3464,7 +3479,7 @@ def _run_visualization_application(running_workspace, plan):
 
     if os.path.isfile(DF_ALL_PreambleColsFN) and loadPreComputed_DF_ALL:
         print("Found DFPreambleCols_df_ALL Files, loading.")
-        df = dfFromSQLite3(DF_ALL_PreambleColsFN)
+        df = dfFromSQLite3(DF_ALL_PreambleColsFN, tableList="sampleSrc")
         df['Date'] = df['Date'].apply(lambda x:"🌎"+x if len(x)>0 and not x.startswith("🌎") else x)
         print("Finish loading DFPreambleCols_df_ALL Files.")
     else:
@@ -3735,7 +3750,7 @@ def _run_visualization_application(running_workspace, plan):
             SumText = TSVTextAdapter(textReader(file).run())
             summary_updates.append((SumText, FN))
         write_summary_updates(DF_All_sql3File, summary_updates)
-        df = dfFromSQLite3(DF_All_sql3File)
+        df = dfFromSQLite3(DF_All_sql3File, tableList="sampleSrc")
 
 
 def _start_visualization_server(plan):

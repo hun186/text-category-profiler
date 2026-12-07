@@ -1,3 +1,5 @@
+> **Historical upstream BERT documentation — not current runtime instructions.** The TensorFlow 1.x classifier and its launchers have been retired from Text Category Profiler. The commands below describe the historical upstream code, which remains available through Git history. Use the repository root documentation and `TCFMain.py` for the supported PyTorch workflow. Do not install TensorFlow or invoke retired commands solely on the basis of this historical document.
+
 # BERT
 
 **\*\*\*\*\* New March 11th, 2020: Smaller BERT Models \*\*\*\*\***

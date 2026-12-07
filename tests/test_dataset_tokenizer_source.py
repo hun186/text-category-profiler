@@ -163,5 +163,54 @@ class TokenizerModelResolutionTests(unittest.TestCase):
         )
 
 
+class LegacyLocalTokenizerTests(unittest.TestCase):
+    def test_both_legacy_tokenizers_preserve_local_wordpiece_without_tensorflow(self):
+        import importlib.util
+        import tempfile
+
+        tokens = ["[UNK]", "[CLS]", "[SEP]", "un", "##want", "##ed",
+                  ",", "runn", "##ing", "中", "文"]
+        with tempfile.TemporaryDirectory(prefix="legacy-vocab-") as directory:
+            vocab_path = Path(directory) / "vocab.txt"
+            # Include UTF-8 Chinese text and CRLF to exercise local vocabulary reads.
+            vocab_path.write_bytes(("\r\n".join(tokens) + "\r\n").encode("utf-8"))
+            for provider in ("BertScript", "DatasetConverter"):
+                with self.subTest(provider=provider):
+                    path = REPOSITORY_ROOT / provider / "tokenization.py"
+                    spec = importlib.util.spec_from_file_location(
+                        "_retired_tf_tokenizer_" + provider, path)
+                    module = importlib.util.module_from_spec(spec)
+                    with patch.dict(sys.modules, {"tensorflow": None}):
+                        spec.loader.exec_module(module)
+                        tokenizer = module.FullTokenizer(str(vocab_path))
+                        pieces = tokenizer.tokenize("UNwantéd,running 中文")
+                        self.assertEqual(pieces, ["un", "##want", "##ed", ",",
+                                                  "runn", "##ing", "中", "文"])
+                        self.assertEqual(tokenizer.convert_tokens_to_ids(pieces),
+                                         [3, 4, 5, 6, 7, 8, 9, 10])
+                        self.assertEqual(list(module.load_vocab(str(vocab_path))),
+                                         tokens)
+                        self.assertEqual(tokenizer.tokenize("unknownX"), ["[UNK]"])
+                        self.assertEqual(module.convert_to_unicode("中文".encode("utf-8")),
+                                         "中文")
+                        with self.assertRaises(FileNotFoundError):
+                            module.load_vocab(str(vocab_path.with_name("missing.txt")))
+
+    def test_retired_tf_training_modules_are_absent(self):
+        for filename in (
+            "BertScript/modeling.py",
+            "BertScript/modeling_test.py",
+            "BertScript/optimization.py",
+            "BertScript/optimization_ori.py",
+            "BertScript/optimization_test.py",
+            "BertScript/create_pretraining_data.py",
+            "BertScript/run_pretraining.py",
+            "BertScript/run_squad.py",
+            "BertScript/extract_features.py",
+        ):
+            with self.subTest(filename=filename):
+                self.assertFalse((REPOSITORY_ROOT / filename).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

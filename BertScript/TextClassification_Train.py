@@ -1,7 +1,6 @@
 #from datasets import load_dataset
 #imdb = load_dataset("imdb")
 import os
-from transformers import TFXLMRobertaModel
 from transformers import AutoTokenizer
 
 from transformers import pipeline

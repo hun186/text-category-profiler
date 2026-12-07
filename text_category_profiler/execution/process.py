@@ -83,7 +83,7 @@ class LegacyShellProcessRunner:
     run_process: Callable[..., Any] = subprocess.run
 
     def execute(self, command: str) -> Any:
-        return self.run_process(command, shell=True, check=False)
+        return self.run_process(command, shell=isinstance(command, str), check=False)
 
 
 # These are compatible with signal/console interruption, but can also be

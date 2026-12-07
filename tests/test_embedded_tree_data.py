@@ -6,7 +6,7 @@ import unittest
 
 from ClassesTree.Visualization.embedded_tree import (
     DATA_DIR, TOPIC_FILES, DEFAULT_MAX_NODES, MAX_FULL_NODES,
-    GraphLimitError, draw_graph, load_graph,
+    GraphLimitError, draw_graph, load_graph, graph_from_edges,
 )
 
 
@@ -74,6 +74,21 @@ class EmbeddedTreeDataTests(unittest.TestCase):
         self.assertEqual(self.graph(root="A")["total_nodes"], 2)
         self.write_edges([("A", "B"), ("B", "C")])
         self.assertEqual(self.graph(root="A")["total_nodes"], 3)
+
+    def test_prepared_graph_does_not_read_repository_or_external_files(self):
+        from unittest.mock import patch
+        graph = graph_from_edges([["New Root", "New Child"], ["New Root", "New Child"]])
+        with patch("ClassesTree.Visualization.embedded_tree.load_graph",
+                   side_effect=AssertionError("must not read default graph")), \
+             patch("ClassesTree.Visualization.embedded_tree.load_class_table",
+                   side_effect=AssertionError("must not read default metadata")):
+            result = draw_graph(root="New Root", graph=graph,
+                                metadata={"New Child": {"CT": "新增類別"}})
+        self.assertEqual(result["total_edges"], 1)
+        self.assertEqual(result["total_nodes"], 2)
+        nodes = {e["data"]["id"]: e["data"] for e in result["elements"]
+                 if "source" not in e["data"]}
+        self.assertEqual(nodes["New Child"]["ct"], "新增類別")
 
     def test_real_taxonomy_uses_both_repository_files(self):
         self.assertEqual(TOPIC_FILES[0], DATA_DIR / "TopicTree.csv")

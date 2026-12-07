@@ -172,6 +172,13 @@ class RootPipelineCharacterizationTests(unittest.TestCase):
         module.run_stage_command("python stage.py --path a b", "stage")
         self.assertEqual([("command", "python stage.py --path a b", True, False)], trace)
 
+    def test_prepared_argument_vector_disables_shell(self):
+        trace = []
+        module = load_main(trace=trace)
+        argv = ("python", "stage.py", "--TopicTreeDir=folder with spaces & literal")
+        module.run_stage_command(argv, "stage")
+        self.assertEqual([("command", argv, False, False)], trace)
+
     def test_explicit_keyboard_interrupt_records_stage_and_preserves_exception(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = []

@@ -88,7 +88,7 @@ class ProjectDocumentationTests(unittest.TestCase):
             "numpy",
             "pandas",
             "dash",
-            "tensorflow>=1.11.0",
+            "torch",
             "transformers",
         ]:
             self.assertIn(expected, requirements)
@@ -96,6 +96,9 @@ class ProjectDocumentationTests(unittest.TestCase):
     def test_readme_documents_install_and_lightweight_tests(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("python -m pip install -r requirements.txt", readme)
+        for model in ("PytorchMMBERT", "PytorchXLM", "PytorchRBTL3"):
+            self.assertIn(model, readme)
+        self.assertIn("TF15Bert 已退役", readme)
         self.assertIn("python -m unittest discover -s tests", readme)
         self.assertIn("完整 `python TCFMain.py ...` 流程仍需本機資料", readme)
 

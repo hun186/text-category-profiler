@@ -859,6 +859,35 @@ class OriginalJaalMountTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "安全上限"):
                 router.prepare("X", confirmed_large=True)
 
+    def test_prepared_router_uses_fixed_roots_and_forwards_exact_sources(self):
+        from flask import Flask
+        from types import SimpleNamespace
+        from werkzeug.test import Client
+        from werkzeug.wrappers import Response
+        from BertScript.jaal_original_mount import OriginalJaalRouter
+        from ClassesTree.Visualization.embedded_tree import graph_from_edges
+
+        child = Flask("prepared-child")
+        child.add_url_rule("/", "root", lambda: "prepared")
+        builder = mock.Mock(return_value=SimpleNamespace(server=child))
+        router = OriginalJaalRouter(build_app=builder)
+        graph = graph_from_edges([("New Root", "New Child")])
+        files = ("/prepared/TopicTree.csv", "/prepared/TopicTree_AK4.csv")
+        metadata = "/prepared/ClassTable.csv"
+        router.configure_prepared(graph, files, metadata)
+        parent = Flask("prepared-parent")
+        router.mount(parent)
+        with mock.patch("BertScript.jaal_original_mount.load_graph",
+                        side_effect=AssertionError("default taxonomy read")):
+            self.assertEqual(set(router.root_nodes()), {"New Root", "New Child"})
+            url, stats = router.prepare("New Root")
+            self.assertEqual(stats["nodes"], 2)
+            builder.assert_not_called()
+            self.assertEqual(Client(parent.wsgi_app, Response).get(url).status_code, 200)
+        builder.assert_called_once_with("New Root", url, tree_files=files, class_path=metadata)
+        with self.assertRaisesRegex(RuntimeError, "already fixed"):
+            router.configure_prepared(graph, files, metadata)
+
     def test_real_taxonomy_preflight_counts_and_untrusted_roots(self):
         from BertScript.jaal_original_mount import subtree_stats
         tw = subtree_stats("TW Affairs")

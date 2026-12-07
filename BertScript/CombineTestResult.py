@@ -303,6 +303,8 @@ def SummarizePerformance():
 
 def _combine_results(active_plan, database_dir):
         args = active_plan.args
+        if args.ModelType not in PYTORCH_MODEL_TYPES:
+            raise ValueError(f"Unsupported ModelType for result combination: {args.ModelType}")
         BertDatasetSubDir = active_plan.dataset_dir
         outputDir = active_plan.output_dir
         stage_banner("CombineTestResult", detail=f"WorkDir: {BertDatasetSubDir}")
@@ -352,15 +354,8 @@ def _combine_results(active_plan, database_dir):
         TypeList = LabelListLoader.proc(LabelFile)
         SPEC_TOPIC_LIST = TypeList
 
-        labeltoType = {}
-        TypetoLabel = {}
-        for i,Type in enumerate(TypeList):
-            labeltoType[i] = Type
-            TypetoLabel[Type] = i
-        #print(indextoLabel)
-
         #讀取test.tsv，內含label答案。
-        df_test = dfFromSQLite3(os.path.join(datasetDir, active_plan.test_database))
+        df_test = dfFromSQLite3(os.path.join(datasetDir, active_plan.test_database), tableList="sampleSrc")
         for removeCol in ["index","ID"]:
             if removeCol in df_test.columns:
                 df_test = df_test.drop([removeCol],axis=1)
@@ -370,26 +365,19 @@ def _combine_results(active_plan, database_dir):
         WatchedFN = os.path.join(datasetDir, active_plan.result_file)
         WaitUntilFileIsStable(WatchedFN)
         #df_result = pd.read_csv(os.path.join(outputDir, 'test_results.tsv'),sep='\t', header=None)
-        df_result = pd.read_csv(WatchedFN,sep='\t', header=None)
+        # Supported PyTorch models write literal label names.
+        df_result = pd.read_csv(WatchedFN, sep='\t', header=None,
+                                dtype=str, keep_default_na=False)
         if df_test.shape[0] != df_result.shape[0]:
             MES = f"The number of test samples {df_test.shape[0]} is not the same as the number of result probability for test samples {df_result.shape[0]}"
-            MES += "\n There might be somehting wrong!"
             MPLOGGER_TCFMain.logW(MES)
+            raise ValueError("RESULT_SAMPLE_COUNT_MISMATCH: " + MES)
 
 
         #create a new dataframe
-        if args.ModelType == "TF15Bert":
-            df_map_result = pd.DataFrame({'Type': df_test['Type'],
-                'text': df_test['text'],
-                'label': df_result.idxmax(axis=1)})
-            df_map_result['pred_Type'] = df_map_result['label'].apply(
-                lambda x:labeltoType[x])
-        elif args.ModelType in PYTORCH_MODEL_TYPES:
-            df_map_result = pd.DataFrame({'Type': df_test['Type'],
-                'text': df_test['text']})
-            df_map_result['pred_Type'] = df_result
-        else:
-            raise ValueError(f"Unsupported ModelType for result combination: {args.ModelType}")
+        df_map_result = pd.DataFrame({'Type': df_test['Type'],
+            'text': df_test['text']})
+        df_map_result['pred_Type'] = df_result
         MES = "Start to query the Src of texts."
         MPLOGGER_TCFMain.logW(MES, printOnScreen=False)
         key_values("Source lookup", [("processes", nProcess), ("rows", len(df_map_result))])

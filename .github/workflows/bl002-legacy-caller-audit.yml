@@ -1,0 +1,47 @@
+name: BL-002 Legacy AI Review Caller Audit
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bl002_legacy_caller_audit.py"
+      - "tests/test_bl002_legacy_caller_audit.py"
+      - ".github/workflows/bl002-legacy-caller-audit.yml"
+      - "BertScript/article_*_review.py"
+      - "BertScript/class_table_ai_proposals.py"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/bl002_legacy_caller_audit.py"
+      - "tests/test_bl002_legacy_caller_audit.py"
+      - ".github/workflows/bl002-legacy-caller-audit.yml"
+      - "BertScript/article_*_review.py"
+      - "BertScript/class_table_ai_proposals.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  caller-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify bounded audit
+        run: python -m unittest -v tests.test_bl002_legacy_caller_audit
+      - name: Capture committed source evidence
+        run: |
+          mkdir -p artifacts
+          python -m scripts.bl002_legacy_caller_audit > artifacts/bl002-legacy-caller-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bl002-legacy-caller-audit
+          path: artifacts/bl002-legacy-caller-audit.json
+          retention-days: 30
+          if-no-files-found: error

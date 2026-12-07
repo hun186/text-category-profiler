@@ -35,3 +35,31 @@ python scripts/bl001_stage_sqlite_audit.py --db "path/to/copied-stage.sqlite3"
 ```
 
 Outputs one JSON report; exit 0 means `sampleSrc.text` exists and `text_Index` is exactly a plain, non-unique, full, ascending BINARY index of that real column. UNIQUE, partial, descending and NOCASE variants are rejected even if their index keys read `text`; exit 1 means a missing/unsafe/unreadable schema. The command only reads SQLite metadata, uses `mode=ro&immutable=1` plus `query_only`, and refuses symlinks, journal/WAL sidecars and nonexistent files. It does **not** read records, repair databases or run any classifier. Do not run against a live database: immutable does not reflect uncheckpointed writes and this is not a concurrency/integrity guarantee. Tests: `python -m unittest -v tests.test_bl001_stage_sqlite_audit`. See `docs/release-prep/bl001-stage-local-sql.md`.
+
+
+## BL-002 synthetic smart-integration workbench demo
+
+Use the intended Python environment with Dash installed. From the repository
+root on Windows, run `run-bl002-review-demo.bat`; cross-platform:
+`python -m scripts.bl002_review_demo_preview`. Open http://127.0.0.1:8065
+manually in a browser, and press Ctrl+C in the terminal to stop. If the
+port is occupied, stop the conflicting local service only if authorized;
+the demo does not select a fallback address. No input paths are accepted.
+It uses synthetic rows only, not TopicTree.csv, ClassTable.csv, a Collector
+snapshot or a model. Review both Demo Added items, inspect candidate
+preview, withdraw a decision, and reload to verify reset. Choosing the
+tree addition while retaining the absent local metadata should show a
+structural block. This local demo is not an authenticated service and
+must not be repurposed to serve production data.
+
+Browser CI installs Chromium with Playwright and explicitly enables
+`BL002_BROWSER_ACCEPTANCE=1` for
+`python -m unittest -v tests.test_bl002_review_demo_preview`.
+On a local machine, install Dash and Playwright and run
+`python -m playwright install chromium` before opt-in browser testing.
+Ordinary dependency-light discovery does not start the browser or server.
+The browser acceptance uses a separate ephemeral loopback port.
+
+The workbench draft transfer controls download `bl002-review-draft.json` explicitly. Selecting that file after a refresh does not change decisions until the replace-import button is clicked. Import requires the same three pinned pairs and valid claims; an invalid import preserves the current draft and clears any candidate preview. Export before closing the page; no auto-save or server-side persistence is provided. The JSON is an unverified draft, not a signed approval, and candidate validation must be rerun after restore.
+
+The synthetic demo now includes fixed synthetic model label lists and checkpoint mapping metadata. Retain both local decisions to preview matching metadata and four stage content receipts; take both external additions to see a valid candidate with missing model coverage and blocked run-plan preview. The displayed receipts do not indicate real stage execution. Model weights and supplementary parser semantics remain unverified. No model or taxonomy paths can be supplied to the demo launcher. The generic unserved workbench accepts optional immutable model metadata only through its trusted Python factory, never a browser upload.

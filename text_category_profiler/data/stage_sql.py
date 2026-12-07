@@ -189,3 +189,31 @@ def write_stage_sql(sql_name, df, saving_columns, connect):
         raise
     finally:
         cnx.close()
+
+
+def read_stage_sql(sql_name, table_list, column_list, connect, pd):
+    """Read stage SQLite tables with the legacy projection and row indexes.
+
+    Table and column selectors retain the trusted internal SQL-fragment
+    contract; this is not an API for untrusted SQL input. The original
+    connection mode is unchanged, including missing-file creation.
+    """
+    conn = connect(sql_name)
+    try:
+        if type(table_list) == str:
+            table_list = [table_list]
+        if table_list is None:
+            table_list = [row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table';"
+            )]
+        columns = "*" if column_list is None else ",".join(column_list)
+        print("tableList", table_list)
+        df = pd.DataFrame()
+        print("Start to load the sql3 file {}.".format(sql_name))
+        for name in table_list:
+            print("Loading the table {}".format(name))
+            query = "SELECT {} FROM {}".format(columns, name)
+            df = pd.concat([df, pd.read_sql_query(query, conn)])
+        return df
+    finally:
+        conn.close()

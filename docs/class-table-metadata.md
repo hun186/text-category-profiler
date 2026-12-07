@@ -110,6 +110,8 @@ Hosted workflow checks migration equivalence, metadata, compile, and regression 
 
 ## AI candidate provenance preflight (BL-002, read-only)
 
+**Ownership update (2026-12-03):** New AI candidate and evidence review work belongs in [Auto-Collector](https://github.com/hun186/text-category-profiler-auto-collector). From its `TextClassificationDatasetOptimization` directory, use `python -m taxonomy_review.class_table_ai_proposals --candidates PATH --json`. The migrated CLI defaults to the Collector's prompt baseline pair (`2-2.ClassTable_old.csv` and `2-1.TopicTree_old.csv` when graph edges are supplied), not this repository's active taxonomy. Explicitly select the intended base and paired graph when comparing a different snapshot. The examples below describe the retained legacy main-repository CLI, not the default route for new AI work. It remains available for existing callers/tests; no automatic cross-repository synchronization, removal, or taxonomy approval is implied. Main `BertScript.class_table_metadata` and its local validation/migration commands remain supported.
+
 A dataset-collection agent should write a separate **candidate-only** CSV with the
 same four columns, never update `ClassesTree/data/ClassTable.csv` directly. A
 candidate's Notes must use one of these exact prefixes:

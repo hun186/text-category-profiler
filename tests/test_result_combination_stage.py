@@ -27,12 +27,14 @@ class ResultCombinationStageTests(unittest.TestCase):
             "ClassesTree.Label_utils")}
         dependency_stubs["matplotlib.colors"].LogNorm = MagicMock()
         with patch.dict(sys.modules, dependency_stubs):
-            return importlib.import_module("BertScript.CombineTestResult")
+            module = importlib.import_module("BertScript.CombineTestResult")
+        module.PYTORCH_MODEL_TYPES = ["PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"]
+        return module
 
     def test_combination_computation_consumes_plan_canonical_inputs(self):
         CombineTestResult = self._combine_module()
         plan = ResultCombinationPlan(
-            Namespace(datasetDataBaseSubDir="datasetDB", ModelType="TF15Bert"),
+            Namespace(datasetDataBaseSubDir="datasetDB", ModelType="PytorchMMBERT"),
             "/custom_rdy_for_CombineTestResult", "/output",
             source_db_glob="CUSTOM_DB_PATTERN", label_file="custom-labels.txt",
             test_database="custom-test.sql3", result_file="custom-results.tsv")
@@ -41,7 +43,7 @@ class ResultCombinationStageTests(unittest.TestCase):
              patch.object(CombineTestResult, "OSWALK", side_effect=lambda root, FNrePat: lookups.append(("glob", root, FNrePat)) or ["source.sql3"]), \
              patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
              patch.object(CombineTestResult.LabelListLoader, "proc", side_effect=lambda path: lookups.append(("label", path)) or ["label"]), \
-             patch.object(CombineTestResult, "dfFromSQLite3", side_effect=lambda path: lookups.append(("test", path)) or MagicMock(columns=[])), \
+             patch.object(CombineTestResult, "dfFromSQLite3", side_effect=lambda path, tableList: lookups.append(("test", path, tableList)) or MagicMock(columns=[])), \
              patch.object(CombineTestResult, "WaitUntilFileIsStable", side_effect=lambda path: lookups.append(("result", path))), \
              patch.object(CombineTestResult.pd, "read_csv", side_effect=RuntimeError("stop after input resolution")):
             with self.assertRaisesRegex(RuntimeError, "stop after input resolution"):
@@ -51,9 +53,136 @@ class ResultCombinationStageTests(unittest.TestCase):
         self.assertEqual(lookups, [
             ("glob", os.path.join(running, "datasetDB"), "CUSTOM_DB_PATTERN"),
             ("label", os.path.join(running, "custom-labels.txt")),
-            ("test", os.path.join(running, "custom-test.sql3")),
+            ("test", os.path.join(running, "custom-test.sql3"), "sampleSrc"),
             ("result", os.path.join(running, "custom-results.tsv")),
         ])
+
+    def test_mismatched_result_counts_stop_before_mapping_output_and_handoff(self):
+        CombineTestResult = self._combine_module()
+        for model in ("PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"):
+            for sample_count, prediction_count in ((2, 1), (1, 2), (2, 0), (0, 2)):
+                with self.subTest(model=model, samples=sample_count, predictions=prediction_count):
+                    samples = MagicMock(columns=["OutLabel", "text"], shape=(sample_count, 2))
+                    predictions = MagicMock(shape=(prediction_count, 1))
+                    logger = MagicMock()
+                    activate = MagicMock()
+                    handoff = MagicMock()
+                    with patch.object(CombineTestResult, "MPlogger", return_value=logger), \
+                         patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                         patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                         patch.object(CombineTestResult.LabelListLoader, "proc", return_value=["label"]), \
+                         patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples) as read, \
+                         patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                         patch.object(CombineTestResult.pd, "read_csv", return_value=predictions), \
+                         patch.object(CombineTestResult.pd, "DataFrame") as mapping, \
+                         patch.object(CombineTestResult, "parallel_apply") as source_lookup, \
+                         patch.object(CombineTestResult, "dfOutputer") as output:
+                        with self.assertRaisesRegex(ValueError, "RESULT_SAMPLE_COUNT_MISMATCH") as caught:
+                            run_result_combination_stage(
+                                self.plan(model), combine=CombineTestResult._combine_results,
+                                activate_rename=activate, success_handoff=handoff)
+                        self.assertIn(f"test samples {sample_count}", str(caught.exception))
+                        self.assertIn(f"result probability for test samples {prediction_count}",
+                                      str(caught.exception))
+                        self.assertTrue(any("not the same" in str(call)
+                                            for call in logger.logW.call_args_list))
+                        read.assert_called_once_with(
+                            os.path.join("/x_is_running_CombineTestResult", "test.sql3"),
+                            tableList="sampleSrc")
+                        mapping.assert_not_called()
+                        source_lookup.assert_not_called()
+                        output.assert_not_called()
+                        activate.assert_called_once_with(
+                            "/x_rdy_for_CombineTestResult", "/x_is_running_CombineTestResult")
+                        handoff.assert_not_called()
+
+    def test_equal_result_counts_continue_to_existing_mapping(self):
+        CombineTestResult = self._combine_module()
+        for model in ("PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"):
+            with self.subTest(model=model):
+                samples = MagicMock(columns=["OutLabel", "text"], shape=(2, 2))
+                predictions = MagicMock(shape=(2, 1))
+                handoff = MagicMock()
+                with patch.object(CombineTestResult, "MPlogger", return_value=MagicMock()), \
+                     patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                     patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                     patch.object(CombineTestResult.LabelListLoader, "proc", return_value=["label"]), \
+                     patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples), \
+                     patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                     patch.object(CombineTestResult.pd, "read_csv", return_value=predictions), \
+                     patch.object(CombineTestResult.pd, "DataFrame",
+                                  side_effect=RuntimeError("mapping reached")) as mapping:
+                    with self.assertRaisesRegex(RuntimeError, "mapping reached"):
+                        run_result_combination_stage(
+                            self.plan(model), combine=CombineTestResult._combine_results,
+                            activate_rename=MagicMock(), success_handoff=handoff)
+                    mapping.assert_called_once()
+                    handoff.assert_not_called()
+
+    def test_pytorch_prediction_labels_remain_literal(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+        import tempfile
+
+        # Load the actual computation with dependency stubs; use real pandas
+        # and private TSVs to check the read and mapping before source lookup.
+        CombineTestResult = self._combine_module()
+        cases = (
+            ("PytorchMMBERT", "NA\nNULL\n001\n",
+             ["NA", "NULL", "001"], ["NA", "NULL", "001"]),
+            ("PytorchXLM", "001\n002\n",
+             ["001", "002"], ["001", "002"]),
+            ("PytorchRBTL3", "NaN\n中文\n",
+             ["NaN", "中文"], ["NaN", "中文"]),
+        )
+        with tempfile.TemporaryDirectory(prefix="stage3-labels-") as tmp:
+            for model, raw, labels, expected in cases:
+                with self.subTest(model=model):
+                    path = Path(tmp) / "prediction.tsv"
+                    path.write_text(raw, encoding="utf-8")
+                    samples = pd.DataFrame({
+                        "OutLabel": [labels[0]] * len(expected),
+                        "text": [str(i) for i in range(len(expected))],
+                    })
+                    plan = ResultCombinationPlan(
+                        Namespace(datasetDataBaseSubDir="datasetDB", ModelType=model),
+                        str(Path(tmp) / "task_is_running_CombineTestResult"),
+                        tmp, result_file=str(path))
+                    def inspect_mapping(frame, *_args, **_kwargs):
+                        self.assertEqual(frame["pred_Type"].tolist(), expected)
+                        self.assertEqual(frame["text"].tolist(),
+                                         [str(i) for i in range(len(expected))])
+                        raise RuntimeError("mapping checked")
+                    with patch.object(CombineTestResult, "pd", pd), \
+                         patch.object(CombineTestResult, "PYTORCH_MODEL_TYPES",
+                                      ["PytorchMMBERT", "PytorchXLM", "PytorchRBTL3"]), \
+                         patch.object(CombineTestResult, "MPlogger", return_value=MagicMock()), \
+                         patch.object(CombineTestResult, "OSWALK", return_value=["source.sql3"]), \
+                         patch.object(CombineTestResult.multicoreJob, "ComputeNProcess", return_value=1), \
+                         patch.object(CombineTestResult.LabelListLoader, "proc", return_value=labels), \
+                         patch.object(CombineTestResult, "dfFromSQLite3", return_value=samples), \
+                         patch.object(CombineTestResult, "WaitUntilFileIsStable"), \
+                         patch.object(CombineTestResult, "parallel_apply", side_effect=inspect_mapping) as lookup, \
+                         patch.object(CombineTestResult, "dfOutputer") as output:
+                        with self.assertRaisesRegex(RuntimeError, "mapping checked"):
+                            CombineTestResult._combine_results(plan, tmp)
+                        lookup.assert_called_once()
+                        output.assert_not_called()
+
+    def test_retired_tf_result_combination_rejects_before_inputs_or_output(self):
+        CombineTestResult = self._combine_module()
+        for model in ("TF15Bert", "unknown"):
+            with self.subTest(model=model):
+                with patch.object(CombineTestResult, "MPlogger") as logger, \
+                     patch.object(CombineTestResult, "dfFromSQLite3") as samples, \
+                     patch.object(CombineTestResult.pd, "read_csv") as predictions, \
+                     patch.object(CombineTestResult, "dfOutputer") as output:
+                    with self.assertRaisesRegex(ValueError, "Unsupported ModelType"):
+                        CombineTestResult._combine_results(self.plan(model), "/private")
+                    for operation in (logger, samples, predictions, output):
+                        operation.assert_not_called()
 
     def test_combine_entrypoint_routes_through_result_combination_stage_runner(self):
         calls = []
@@ -77,7 +206,7 @@ class ResultCombinationStageTests(unittest.TestCase):
                 CombineTestResult.main([], stage_api=fake_stage)
         self.assertEqual(len(calls), 1)
 
-    def plan(self, model="TF15Bert"):
+    def plan(self, model="PytorchMMBERT"):
         return ResultCombinationPlan(Namespace(datasetDataBaseSubDir="datasetDB", ModelType=model), "/x_rdy_for_CombineTestResult", "/o")
 
     def test_plan_records_canonical_input_names(self):
@@ -100,7 +229,7 @@ class ResultCombinationStageTests(unittest.TestCase):
                        if isinstance(target, ast.Name) and target.id == "PYTORCH_MODEL_TYPES"}
         self.assertEqual(assignments["PYTORCH_MODEL_TYPES"],
                          ["PytorchXLM", "PytorchRBTL3", "PytorchMMBERT"])
-        self.assertEqual(self.plan().args.ModelType, "TF15Bert")
+        self.assertEqual(self.plan().args.ModelType, "PytorchMMBERT")
 
     def test_failure_prevents_visualization_handoff(self):
         calls = []

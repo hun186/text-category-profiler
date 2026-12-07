@@ -11,7 +11,6 @@ if str(REPOSITORY_ROOT) not in sys.path:
 # This script is the PyTorch-only classifier entrypoint. Disable optional
 # TensorFlow discovery before importing any ML runtime; otherwise an installed
 # but incompatible Windows TensorFlow DLL can break "from transformers import BertModel".
-# The TF15Bert entrypoint is separate and deliberately unaffected.
 import os
 from BertScript.classifier_stage import configure_pytorch_transformers_backend
 
@@ -37,7 +36,6 @@ if disable_unsupported_windows_compile(torch):
 
 from sklearn.metrics import precision_recall_fscore_support
 from sklearn.metrics import accuracy_score
-#from transformers import TFXLMRobertaModel
 from transformers import BertModel
 from transformers import AutoTokenizer
 from transformers import pipeline

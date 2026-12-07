@@ -29,7 +29,7 @@ from text_category_profiler.core.log_display import stage_done
 from text_category_profiler.core.log_display import summarize_sequence
 from text_category_profiler.core.log_display import warning
 from text_category_profiler.pipeline.defaults import DEFAULT_MODEL_TYPE
-from text_category_profiler.pipeline.configuration import parse_trv_port
+from text_category_profiler.pipeline.configuration import parse_trv_port, ROOT_ONLY_TAXONOMY_OPTIONS
 from text_category_profiler.filesystem.no_replace import _handoff_rename_noreplace
 from text_category_profiler.filesystem.no_replace import _is_link_or_reparse
 
@@ -107,7 +107,7 @@ def get_base_model_checkpoint(ModelType):
         return BASE_MODEL_CHECKPOINTS[ModelType]
     except KeyError:
         MES = "The setting ModelType is not available, "
-        MES += "only TF15Bert or " + " or ".join(PYTORCH_MODEL_TYPES) + " is avaliable"
+        MES += "only " + " or ".join(PYTORCH_MODEL_TYPES) + " is available"
         print(MES)
         raise Exception
 
@@ -253,6 +253,18 @@ def ClassfierOptionParser(argv=None):
         "-TopicTreeFiles", "--TopicTreeFiles", help="Comma-separated topic tree CSV filenames or explicit paths.",
         type=str, default="TopicTree.csv,TopicTree_AK4.csv")
     parser.add_argument(
+        "--TaxonomyLoadMode", choices=("LocalOnly", "SmartMerge"), default="LocalOnly",
+        help="Load local taxonomy only, or integrate one committed Auto-Collector snapshot before Stage 1.")
+    parser.add_argument("--AutoCollectorSnapshotDir", default="", type=str,
+                        help="Explicit committed snapshot directory (SmartMerge only).")
+    parser.add_argument("--AutoCollectorSnapshotId", default="", type=str,
+                        help="Independently trusted snapshot identity (SmartMerge only).")
+    parser.add_argument("--AutoCollectorVersionId", default="", type=str,
+                        help="Independently trusted pair identity (SmartMerge only).")
+    parser.add_argument(
+        "--PreparedTaxonomy", help=argparse.SUPPRESS,
+        type=str2bool, default=False)
+    parser.add_argument(
         "-RMBertData", "--RemoveBertDataDir", help="Move the DFPreambleCols_df_ALL to backup and Remove BertDatasetDir after all finished.",
         type=str2bool, default=False)
     parser.add_argument(
@@ -340,7 +352,7 @@ def ClassfierOptionParser(argv=None):
         "-mdlType", "--ModelType",
         help=("The model implementation to use. "
               f"Production default: {DEFAULT_MODEL_TYPE}."),
-        type=str, default=DEFAULT_MODEL_TYPE)
+        type=str, choices=PYTORCH_MODEL_TYPES, default=DEFAULT_MODEL_TYPE)
     parser.add_argument(
         "-ZeroShot", "--ActiveHTCZeroshot", help="Active Zero-Shot Learning with Hierarchical Text Classification",
         type=str2bool, default=False)
@@ -470,7 +482,7 @@ def convert_to_args_str(args):
     args_str = ""
 
     for key in vars_args:
-        if key in {"doctor", "self_test", "require_cuda"}:
+        if key in {"doctor", "self_test", "require_cuda"} | ROOT_ONLY_TAXONOMY_OPTIONS:
             continue
         val = vars_args[key]
         if val != '':
@@ -637,59 +649,36 @@ class datasetDirOutputDirPickers:
         self.last_output_candidate_count = len(outputDirs)
         #outputDir = outputDirs[0]
         candidate_summary = [("root", self.outputDirsROOT)]
-        if self.args["ModelType"] == "TF15Bert":
-            candidate_summary.append(
-                ("latest", summarize_sequence(outputDirs[:3], limit=3))
-            )
         key_values("Model directory candidates", candidate_summary, icon="·")
         #time.sleep(10)
         outputDir = ""
         #testResFile.append("UsingMark.txt")
         outputDirs = [os.path.join(self.outputDirsROOT,x) for x in outputDirs]
 
-        if self.args["ModelType"] == "TF15Bert":
-            for outdir in outputDirs:
-                #outdir = os.path.join(outputDirsROOT,outdir)
-                print("In Line 450, testing", outdir)
-                RT = any([x.startswith("model") for x in os.listdir(outdir)
-                        if "000" not in x or
-                        time.time()-pathlib.Path(
-                            os.path.join(outdir,x)).stat().st_ctime>60*20])
-                print("TF15",RT)
-                print("Using",self.VerifyUsing(outdir,self.testResFile))
-                #time.sleep(10)
-                if any([x.startswith("model") for x in os.listdir(outdir)
-                        if "000" not in x or
-                        time.time()-pathlib.Path(
-                            os.path.join(outdir,x)).stat().st_ctime>60*20]):
-                    if self.VerifyUsing(outdir,self.testResFile):
-                        continue
-                    return outdir
-                    #outputDir = outdir
-                    #break
-        elif self.args["ModelType"] in PYTORCH_MODEL_TYPES:
-            for index, outdir in enumerate(outputDirs):
-                inspection = inspect_pytorch_output_candidate(outdir)
-                if inspection.usable:
-                    details = [
-                        ("status", "usable / SELECTED"),
-                        ("checkpoint", inspection.checkpoint),
-                        ("model file", inspection.model_file),
-                    ]
-                else:
-                    details = [
-                        ("status", "rejected"),
-                        ("reason", inspection.rejection_reason),
-                    ]
-                key_values(os.path.basename(inspection.output_dir), details, icon="·")
+        if self.args["ModelType"] not in PYTORCH_MODEL_TYPES:
+            raise ValueError(f"Unsupported ModelType: {self.args['ModelType']}")
+        for index, outdir in enumerate(outputDirs):
+            inspection = inspect_pytorch_output_candidate(outdir)
+            if inspection.usable:
+                details = [
+                    ("status", "usable / SELECTED"),
+                    ("checkpoint", inspection.checkpoint),
+                    ("model file", inspection.model_file),
+                ]
+            else:
+                details = [
+                    ("status", "rejected"),
+                    ("reason", inspection.rejection_reason),
+                ]
+            key_values(os.path.basename(inspection.output_dir), details, icon="·")
 
-                if inspection.usable:
-                    older_count = len(outputDirs) - index - 1
-                    if older_count:
-                        key_values("Model directory candidates", [
-                            ("additional older matches", older_count),
-                        ], icon="·")
-                    return inspection.output_dir
+            if inspection.usable:
+                older_count = len(outputDirs) - index - 1
+                if older_count:
+                    key_values("Model directory candidates", [
+                        ("additional older matches", older_count),
+                    ], icon="·")
+                return inspection.output_dir
 
     def proc(
             self
@@ -721,20 +710,9 @@ class datasetDirOutputDirPickers:
         return datasetDir,outputDir
 
 def get_testResFile_Name(ModelType, BertDatasetSubDir="",outputDir=""):
-    #如果是TF15Bert，testResFile輸出於模型目錄，
-    #如果是PytorchXLM或PytorchRBTL3，testResFile輸出於BertdatasetSubdir目錄，
-    if ModelType == "TF15Bert":
-        testResFile = ["predict.tf_record","test_results.tsv"]
-        testResFile = [os.path.join(outputDir,x) for x in testResFile]
-    elif ModelType in PYTORCH_MODEL_TYPES:
-        testResFile = ["test_results.tsv"]
-        testResFile = [os.path.join(BertDatasetSubDir,x) for x in testResFile]
-    else:
-        MES = "The setting ModelType is not available,"
-        MES += "only TF15Bert(default) or PytorchXLM or PytorchRBTL3 or PytorchMMBERT is avaliable"
-        print(MES)
-        raise Exception
-    return testResFile
+    if ModelType not in PYTORCH_MODEL_TYPES:
+        raise ValueError(f"Unsupported ModelType: {ModelType}")
+    return [os.path.join(BertDatasetSubDir, "test_results.tsv")]
 
 class freeModelDirConformer:
     def __init__(self,

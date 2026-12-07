@@ -798,6 +798,362 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual(original.request_id, build_semantic_request(
             "New", first, "source", "a" * 64, "文章").request_id)
 
+    def test_ollama_adapter_local_transport_and_verified_quote(self):
+        from BertScript.article_ollama_review import OllamaLoopbackReviewer
+        from BertScript.article_semantic_review import build_semantic_request, run_semantic_review
+        request = build_semantic_request(
+            "Energy", row("能源", "候選定義", note(source="private-source")),
+            "private-source", "a" * 64, "太陽能發電。其他正文。")
+        result = {"request_id": request.request_id, "verdict": "RELEVANT",
+                  "rationale": "模型建議", "quotes": ["太陽能發電"]}
+        outer = {"model": "test:local", "done": True, "done_reason": "stop",
+                 "message": {"role": "assistant", "content": json.dumps(result)}}
+        with mock.patch("BertScript.article_ollama_review.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(outer).encode()
+            review = run_semantic_review(request, OllamaLoopbackReviewer(
+                "test:local", authorized=True, port=11435, timeout=42))
+            factory.assert_called_once_with("127.0.0.1", 11435, timeout=42)
+            connection.request.assert_called_once()
+            args, kwargs = connection.request.call_args
+            self.assertEqual(args, ("POST", "/api/chat"))
+            payload = json.loads(kwargs["body"])
+            self.assertFalse(payload["stream"])
+            self.assertEqual(payload["options"]["num_ctx"], 32768)
+            self.assertNotIn("private-source", kwargs["body"].decode())
+            self.assertEqual(json.loads(payload["messages"][1]["content"])["normalized_article"],
+                             request.normalized_text)
+            connection.close.assert_called_once()
+            self.assertEqual(review["Verdict"], "RELEVANT")
+            self.assertEqual(review["EvidenceSpans"][0]["Start"], 0)
+            self.assertFalse(review["Approved"])
+
+    def test_ollama_adapter_rejects_unauthorized_cloud_and_bad_limits(self):
+        from BertScript.article_ollama_review import OllamaLoopbackReviewer
+        for model, options in [
+            ("test:local", {}), ("test:cloud", {"authorized": True}),
+            ("test:local", {"authorized": True, "port": 0}),
+            ("test:local", {"authorized": True, "timeout": 901}),
+            ("test:local", {"authorized": True, "num_ctx": 0}),
+            ("untagged", {"authorized": True}),
+        ]:
+            with self.subTest(model=model, options=options), self.assertRaises(ValueError):
+                OllamaLoopbackReviewer(model, **options)
+
+    def test_ollama_adapter_rejects_ambiguous_quotes_and_truncated_responses(self):
+        from BertScript.article_ollama_review import OllamaLoopbackReviewer, MAX_RESPONSE_BYTES
+        from BertScript.article_semantic_review import build_semantic_request, run_semantic_review
+        request = build_semantic_request("New", row("新增", notes=note()), "doc",
+                                         "a" * 64, "能源，能源，唯一證據")
+        reviewer = OllamaLoopbackReviewer("test:local", authorized=True)
+        good = {"request_id": request.request_id, "verdict": "RELEVANT",
+                "rationale": "建議", "quotes": ["唯一證據"]}
+        def envelope(result, **changes):
+            return json.dumps({"model": "test:local", "done": True, "done_reason": "stop",
+                               "message": {"role": "assistant", "content": json.dumps(result)},
+                               **changes}).encode()
+        payloads = [
+            envelope({**good, "quotes": ["能源"]}),
+            envelope({**good, "quotes": ["不存在"]}),
+            envelope(good, done_reason="length"), envelope(good, model="other:local"),
+            envelope(good, done=False), b'{"done":true,"done":true}',
+        ]
+        with mock.patch("BertScript.article_ollama_review.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            for body in payloads:
+                with self.subTest(body=body):
+                    response.read.return_value = body
+                    self.assertEqual(run_semantic_review(request, reviewer)["ReviewStatus"],
+                                     "INVALID_RESPONSE")
+            response.read.return_value = b"x" * (MAX_RESPONSE_BYTES + 1)
+            self.assertEqual(run_semantic_review(request, reviewer)["ReviewStatus"], "PROVIDER_ERROR")
+            response.status = 302
+            self.assertEqual(run_semantic_review(request, reviewer)["ReviewStatus"], "PROVIDER_ERROR")
+            self.assertEqual(connection.request.call_count, len(payloads) + 2)
+
+    def test_ollama_cli_requires_explicit_activation(self):
+        for flags in (["--ollama-model", "test:local"],
+                      ["--allow-local-model-review"], ["--ollama-port", "11435"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    gate.main(["--candidates", "not-read.csv", *flags])
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_ollama_cli_graph_failure_prevents_provider_call(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._write_near_review_manifest(root, ["文章正文"])
+            base = root / "base.csv"
+            candidates = root / "candidates.csv"
+            tree = root / "tree.csv"
+            edges = root / "edges.csv"
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            candidates.write_text(metadata.table_to_csv({
+                "New": row("新增", notes=note(source="doc-0")),
+            }), encoding="utf-8")
+            self.write_edges(tree, [("Root", "Existing")])
+            self.write_edges(edges, [("Root", "Unrelated")])
+            with mock.patch("BertScript.article_ollama_review.http.client.HTTPConnection") as factory:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        gate.main([
+                            "--base", str(base), "--candidates", str(candidates),
+                            "--base-tree", str(tree), "--edges", str(edges),
+                            "--evidence-manifest", str(manifest), "--review-text",
+                            "--ollama-model", "test:local", "--allow-local-model-review", "--json",
+                        ])
+                self.assertEqual(raised.exception.code, 2)
+                factory.assert_not_called()
+
+    def test_metadata_review_packet_is_deterministic_and_read_only(self):
+        candidates = {
+            "New": row("新增", "新說明", note()),
+            "Existing": row("既有中文", "新說明", note(kind="AI補充")),
+        }
+        snapshot = {key: value.copy() for key, value in candidates.items()}
+        packet = gate.build_proposal_review_packet(self.base, candidates)
+        self.assertEqual(packet, gate.build_proposal_review_packet(
+            self.base, dict(reversed(list(candidates.items())))))
+        existing, new = packet["Candidates"]
+        self.assertEqual(existing["ClassLabel"], "Existing")
+        self.assertEqual(existing["Existing"], self.base["Existing"])
+        self.assertEqual(existing["ChangedFields"], ["Explanation", "Notes"])
+        self.assertIsNone(new["Existing"])
+        self.assertEqual(new["ChangedFields"], ["CT", "Explanation", "Notes"])
+        self.assertTrue(packet["HumanReviewRequired"])
+        self.assertFalse(packet["Approved"])
+        self.assertFalse(existing["Approved"])
+        existing["Proposed"]["CT"] = "local modification"
+        existing["Existing"]["CT"] = "local modification"
+        self.assertEqual(candidates, snapshot)
+        self.assertEqual(self.base, self.snapshot)
+
+    def test_metadata_snapshot_changes_with_candidate_or_current_row(self):
+        candidates = {"Existing": row("既有中文", "新說明", note(kind="AI補充"))}
+        def identity(base, proposal):
+            return gate.build_proposal_review_packet(base, proposal)["Candidates"][0]["MetadataSnapshotId"]
+        original = identity(self.base, candidates)
+        changed = {"Existing": {**candidates["Existing"], "Explanation": "另一個說明"}}
+        self.assertNotEqual(original, identity(self.base, changed))
+        changed_base = {"Existing": {**self.base["Existing"], "Notes": "已更新"}}
+        self.assertNotEqual(original, identity(changed_base, candidates))
+        self.assertEqual(original, identity({**self.base, "Unrelated": row("其他")}, candidates))
+
+    def test_metadata_review_packet_rejects_invalid_provenance_and_bounds(self):
+        with self.assertRaises(metadata.MetadataError):
+            gate.build_proposal_review_packet(self.base, {"New": row("新增")})
+        candidates = {f"New{i}": row("新增", notes=note())
+                      for i in range(gate.MAX_REVIEW_PACKET_CANDIDATES + 1)}
+        with self.assertRaisesRegex(metadata.MetadataError, "count budget"):
+            gate.build_proposal_review_packet(self.base, candidates)
+        with self.assertRaisesRegex(metadata.MetadataError, "character budget"):
+            gate.build_proposal_review_packet(self.base, {
+                "New": row("新增", "x" * gate.MAX_REVIEW_PACKET_CHARS, note())})
+
+    def test_metadata_review_packet_cli_is_opt_in_and_read_only(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidates = root / "base.csv", root / "candidates.csv"
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            candidates.write_text(metadata.table_to_csv({
+                "New": row("新增", notes=note()),
+            }), encoding="utf-8")
+            original = (base.read_bytes(), candidates.read_bytes())
+            args = ["--base", str(base), "--candidates", str(candidates)]
+            for flags in (["--json"], ["--json", "--review-packet"]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(gate.main(args + flags), 0)
+                result = json.loads(out.getvalue())
+                self.assertEqual("MetadataReviewPacket" in result, "--review-packet" in flags)
+                self.assertFalse(result["Approved"])
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gate.main(args + ["--review-packet"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual((base.read_bytes(), candidates.read_bytes()), original)
+
+    def _metadata_decision(self, label, candidates, **overrides):
+        item = next(item for item in gate.build_proposal_review_packet(
+            self.base, candidates)["Candidates"] if item["ClassLabel"] == label)
+        return {"class_label": label, "metadata_snapshot_id": item["MetadataSnapshotId"],
+                "decision": "ACCEPT_METADATA", "reviewer": "reviewer-1",
+                "date": "2026-12-02", "reason": "metadata checked", **overrides}
+
+    def test_metadata_decisions_match_but_never_approve(self):
+        candidates = {"New": row("新增", notes=note())}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [
+                self._metadata_decision("New", candidates)]}), encoding="utf-8")
+            before = path.read_bytes()
+            result = gate.audit_metadata_decisions(self.base, candidates, path)
+            self.assertEqual(result["Status"], "SNAPSHOTS_MATCHED")
+            self.assertEqual(result["MatchedDecisions"][0]["ClaimedDecision"], "ACCEPT_METADATA")
+            self.assertFalse(result["ReviewerIdentityVerified"])
+            self.assertTrue(result["HumanReviewRequired"])
+            self.assertFalse(result["Approved"])
+            self.assertFalse(result["AuthoritativeFilesModified"])
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(self.base, self.snapshot)
+
+    def test_metadata_decisions_distinguish_stale_unknown_missing(self):
+        candidates = {"New": row("新增", notes=note()),
+                      "Existing": row("既有中文", notes=note(kind="AI補充"))}
+        first = self._metadata_decision("Existing", candidates)
+        unknown = {**first, "class_label": "Removed"}
+        changed_base = {"Existing": {**self.base["Existing"], "Notes": "changed"}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [
+                first, unknown]}), encoding="utf-8")
+            result = gate.audit_metadata_decisions(changed_base, candidates, path)
+            self.assertEqual(result["Status"], "REVIEW_REQUIRED")
+            self.assertEqual(result["StaleLabels"], ["Existing"])
+            self.assertEqual(result["UnknownLabels"], ["Removed"])
+            self.assertEqual(result["MissingLabels"], ["New"])
+            self.assertEqual(result["MatchedDecisions"], [])
+            self.assertFalse(result["Approved"])
+
+    def test_metadata_decisions_reject_bad_schema_and_duplicate_labels(self):
+        candidates = {"New": row("新增", notes=note())}
+        good = self._metadata_decision("New", candidates)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "decisions.json"
+            for value in (
+                {"schema_version": True, "decisions": [good]},
+                {"schema_version": 1, "decisions": [good, good]},
+                {"schema_version": 1, "decisions": [{**good, "decision": "APPROVED"}]},
+                {"schema_version": 1, "decisions": [{**good, "date": "2026-02-30"}]},
+                {"schema_version": 1, "decisions": [{**good, "metadata_snapshot_id": "bad"}]},
+                {"schema_version": 1, "decisions": [{**good, "reviewer": ""}]},
+                {"schema_version": 1, "decisions": [{**good, "approved": True}]},
+            ):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    with self.assertRaises(metadata.MetadataError):
+                        gate.audit_metadata_decisions(self.base, candidates, path)
+            path.write_text('{"schema_version":1,"schema_version":1,"decisions":[]}',
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate.audit_metadata_decisions(self.base, candidates, path)
+            path.write_bytes(b"x" * (gate.MAX_DECISION_BYTES + 1))
+            with self.assertRaisesRegex(metadata.MetadataError, "byte budget"):
+                gate.audit_metadata_decisions(self.base, candidates, path)
+
+    def test_metadata_decisions_cli_requires_json_and_preserves_inputs(self):
+        candidates = {"New": row("新增", notes=note())}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, proposed, decisions = (root / name for name in
+                                         ("base.csv", "candidate.csv", "decisions.json"))
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            proposed.write_text(metadata.table_to_csv(candidates), encoding="utf-8")
+            decisions.write_text(json.dumps({"schema_version": 1, "decisions": [
+                self._metadata_decision("New", candidates)]}), encoding="utf-8")
+            originals = [path.read_bytes() for path in (base, proposed, decisions)]
+            args = ["--base", str(base), "--candidates", str(proposed),
+                    "--metadata-decisions", str(decisions)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(gate.main(args + ["--json"]), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["MetadataDecisionAudit"]["Status"], "SNAPSHOTS_MATCHED")
+            self.assertFalse(result["Approved"])
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gate.main(args)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual([path.read_bytes() for path in (base, proposed, decisions)], originals)
+
+    def test_evidence_snapshot_decisions_detect_replaced_bytes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            base, proposed, decisions = (root / name for name in
+                                         ("base.csv", "candidate.csv", "decisions.json"))
+            base.write_text(metadata.table_to_csv(self.base), encoding="utf-8")
+            proposed.write_text(metadata.table_to_csv(candidates), encoding="utf-8")
+            manifest = self._write_near_review_manifest(root, ["原始文章"])
+            args = ["--base", str(base), "--candidates", str(proposed),
+                    "--evidence-manifest", str(manifest), "--json"]
+            def run(*extra):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(gate.main(args + list(extra)), 0)
+                return json.loads(out.getvalue())
+            original = run("--evidence-review-packet")["EvidenceReviewPacket"]["Candidates"][0]
+            self.assertEqual(original["ArticleSha256"],
+                             hashlib.sha256("原始文章".encode()).hexdigest())
+            entry = self._metadata_decision("New", candidates, decision="ACCEPT_EVIDENCE")
+            entry.pop("metadata_snapshot_id")
+            entry["evidence_snapshot_id"] = original["EvidenceSnapshotId"]
+            decisions.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                                 encoding="utf-8")
+            matched = run("--evidence-decisions", str(decisions))["EvidenceDecisionAudit"]
+            self.assertEqual(matched["Status"], "SNAPSHOTS_MATCHED")
+            self.assertFalse(matched["Approved"])
+            self.assertFalse(matched["ReviewerIdentityVerified"])
+            self._write_near_review_manifest(root, ["替換文章"])
+            result = run("--evidence-review-packet", "--evidence-decisions", str(decisions))
+            changed = result["EvidenceReviewPacket"]["Candidates"][0]
+            self.assertEqual(changed["MetadataSnapshotId"], original["MetadataSnapshotId"])
+            self.assertNotEqual(changed["EvidenceSnapshotId"], original["EvidenceSnapshotId"])
+            self.assertEqual(result["EvidenceDecisionAudit"]["StaleLabels"], ["New"])
+            self.assertFalse(result["Approved"])
+
+    def test_evidence_snapshot_fails_closed_on_unverified_bytes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            manifest = self._write_near_review_manifest(root, ["原始文章"])
+            baseline = gate.audit_local_article_evidence(candidates, manifest)
+            self.assertNotIn("VerifiedCandidateArticleBindings", baseline)
+            (root / "near0.txt").write_text("未更新雜湊", encoding="utf-8")
+            with self.assertRaisesRegex(metadata.MetadataError, "sha256 mismatch"):
+                gate.audit_local_article_evidence(candidates, manifest,
+                                                  include_candidate_bindings=True)
+
+    def test_evidence_snapshot_scope_and_decision_schema_are_separate(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = {"New": row("新增", notes=note(source="doc-0"))}
+            manifest = self._write_near_review_manifest(root, ["文章", "其他文章"])
+            meta = gate.build_proposal_review_packet(self.base, candidates)
+            def packet():
+                verified = gate.audit_local_article_evidence(
+                    candidates, manifest, include_candidate_bindings=True)
+                return gate._build_evidence_review_packet(
+                    meta, verified["VerifiedCandidateArticleBindings"])
+            first = packet()
+            self._write_near_review_manifest(root, ["文章", "不同的其他文章"])
+            self.assertEqual(first, packet())
+            path = root / "decisions.json"
+            entry = self._metadata_decision("New", candidates)
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate._audit_snapshot_decisions(first, path, evidence_bound=True)
+            entry.pop("metadata_snapshot_id")
+            entry["evidence_snapshot_id"] = first["Candidates"][0]["EvidenceSnapshotId"]
+            path.write_text(json.dumps({"schema_version": 1, "decisions": [entry]}),
+                            encoding="utf-8")
+            with self.assertRaises(metadata.MetadataError):
+                gate._audit_snapshot_decisions(first, path, evidence_bound=True)
+
+    def test_evidence_snapshot_cli_requires_offline_manifest_and_json(self):
+        for flags in (["--evidence-review-packet", "--json"],
+                      ["--evidence-decisions", "decisions.json", "--json"],
+                      ["--evidence-review-packet", "--evidence-manifest", "manifest.json"],
+                      ["--evidence-review-packet", "--json", "--evidence-manifest", "manifest.json",
+                       "--ollama-model", "test:local"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    gate.main(["--candidates", "not-read.csv", *flags])
+                self.assertEqual(raised.exception.code, 2)
+
     def test_graph_cli_requires_pair_of_graph_arguments(self):
         with TemporaryDirectory() as directory:
             for flag in ("--base-tree", "--edges"):

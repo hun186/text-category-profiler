@@ -4,6 +4,73 @@
 
 > 目前狀態：application-side package namespace、path injection 與 deployment boundary 已收斂；`TRV_deploy` 保留為獨立 legacy snapshot。Phase 5 的 legacy path/container 與 current-state 文件同步已完成，但 `text_category_profiler/` root 仍有 Phase 0–3 所追蹤的 research/test/script/vendor/legacy artifact 候選需要逐批分類與分流；PR #145 已有 fresh targeted lightweight full discovery 912 OK（2 opt-in SKIP）證據，但仍須完成剩餘分流與合併後最新 main 驗收才能將 `BL-001` 標記 Done。
 
+## 2026-12-06 TF15Bert retirement — runtime dependency (#441 merged)
+
+Final exact HEAD `c3e60b974248607fa6037ad4eb8237fc35d0d335`: 27/27 Hosted workflows and 30/30 checks PASS, exact-head formal Codex Review completed with zero findings, old P2 thread resolved. Squash-merged to `main@73c77cd0c8d45cc1ddafb58ffad81d531ad8347e`; post-merge CI started and was not yet fully confirmed at this checkpoint. Source retirement #437–#441 is delivered; keep local WordPiece, six and PyTorch backend isolation. Stop retirement-driven cleanup; remaining BL-001/BL-002 and actual GPU/Windows/WorkPool acceptance stay open. No production environment or model/data changes.
+
+Initial HEAD `a04893d7ce2512aa2557e5b889ebf966f4c14200` failed full discovery run 47633060578 (2148 tests, one failure, 86 skips): existing project-docs contract still required `tensorflow>=1.11.0`. Formal Codex P2 finding r4816103691 identified the same conflict. Replace only obsolete required backend with torch, retain other core dependency assertions, and assert three supported model names plus retirement notice in README. Existing independent TensorFlow-absence and scoped direct-import tests remain unchanged. No test skip or lowered gate. Revised candidate requires fresh full CI and Review.
+
+Following #440, remove the root direct tensorflow requirement and the obsolete TensorFlow-only BertScript requirements manifest; use root requirements for supported PyTorch installation. Update root README and existing Stage 2 CI test label. Keep six (retained local WordPiece), PyTorch/Transformers, and USE_TF=0 isolation for hosts with incompatible pre-existing TF installations. Extend existing runtime dependency tests to reject TF manifest declarations and direct TF/TF Hub/Transformers TF imports in scoped first-party Python paths. This is a pending CI source audit, not proof about all dynamic imports, external trust_remote_code models, standalone historical notebooks, bundled vendor demos or deployment snapshots. No uninstallation, deletion of operator model/data or real GPU/WorkPool acceptance. No new module or workflow. Exact-head Hosted CI and formal Code Review pending.
+
+## 2026-12-06 TF15Bert retirement — remaining model code and local tokenizers (#440 merged)
+
+Corrected exact-head `8accf5f7296f6d8df94aa39b46c1cca8534d922a`: 26/26 workflows, 28/28 checks, Review CLEAN; retained upstream tokenizer 9/9 PASS and full discovery 2146 tests (2060 PASS, 86 SKIP) in run 47632511136. Merged `d0024b76728cfff7811f7de373b4366d03f1bd38`. No real model or WorkPool acceptance.
+
+Initial candidate `c49b095204910e9fd9deb7f1a92287f89e4fd487` received CLEAN Code Review but fresh lightweight discovery run 47631657336 failed with two subtest import errors (`ModuleNotFoundError: six`), 2145 tests / 86 skips. Do not merge failed candidate. The retained WordPiece modules already use six; declare that existing dependency in root requirements and the lightweight CI install instead of removing Unicode compatibility or mocking six. Add dependency contract coverage and explicitly run the converted upstream tokenizer suite in the existing workflow. No new workflow, no weakened checks, TensorFlow still excluded from lightweight CI. Revised HEAD requires fresh CI and Review; root TensorFlow manifest removal remains pending.
+
+Owner clarified that useful functions must not be removed merely for importing TensorFlow. Both legacy WordPiece providers retain all tokenizer algorithms, public names, local vocabulary ordering and Unicode handling; replace only tf.gfile / tf.io.gfile with io.open UTF-8. The previous TensorFlow remote-filesystem URI capability is not retained; the current model workflow resolves local directories and uses Transformers AutoTokenizer. Convert the upstream tokenizer tests to unittest and add private local UTF-8/CRLF vocabulary tests for both providers with TensorFlow imports blocked. Remove the three confirmed unused TFXLMRobertaModel imports from historical PyTorch example scripts; keep their other functionality. Retire nine dedicated TensorFlow model/optimizer/pretraining/QA/feature extraction source/test files, all inspected as TF-dependent legacy code outside the supported PyTorch workflow. Preserve original license, user model files, deployment snapshot, notebook and other research. No exhaustive external/dynamic reference claim; repository search returned zero even for known occurrences. Root and BertScript dependency manifests intentionally remain for the next first-party dependency audit. No new tools/modules, no production changes. CI/Review pending.
+
+## 2026-12-06 TF15Bert retirement — legacy classifier files (#439 merged)
+
+Exact-head `d5fbb70a212d9283521913c61c3acf94784f7a09`: 22/22 workflows, 23/23 checks, Review CLEAN; 2143 tests (2057 PASS, 86 SKIP). Merged `4f3fce190160837441674e2d99ad4216d892759a`, 16 files and 6499 lines removed. Real model and WorkPool acceptance unchanged.
+
+#438 merged `b26ef639eeeacc14d2bf70cd43abdfcc95e52de1`: exact-head 28/28 workflows, 41/41 checks, Review CLEAN; 2141 tests (2055 PASS, 86 SKIP). Retire 7 dedicated BAT launchers, 1 template, 1 manual TF test launcher, 5 TF classifier scripts (including TF Hub and copies), 2 TF MultiGPU scripts. Inspected actual TF imports and launcher commands; active Stage 2 and 3 paths no longer dispatch them. Preserve upstream BERT README with explicit historical notice, LICENSE, all model/data files, shared tokenizer files, remaining modeling/pretraining/research modules, deployment snapshot and dependency manifests. GitHub code search returned zero even for known occurrences, so exhaustive external/dynamic callers are not established. No claim of complete TF dependency removal. Remaining callers/tokenizer import audit must precede dependency deletion. Regression asserts retired paths absent and supported classifier present. CI/Review pending; no production changes or real runtime acceptance.
+
+## 2026-12-06 TF15Bert retirement — Stage 2 (#438 merged)
+
+Remove TF-specific model-directory rename, generated batch/template invocation, output relocation, probability artifact paths, renderer and dispatch in existing active modules. Preserve PyTorch command, ordered LabelList preflight, checkpoint selection, training/test lifecycle, no-overwrite handoff and existing shell-exit policy. Unsupported legacy plan/model kind fails explicitly. ModelKind remains for pending/pytorch lifecycle, no new module. Replace retired positive TF execution tests with rejection and retained PyTorch checks. Historical TF source files, package dependency manifests, old CLI keep_checkpoint_max option, deployment snapshots and shared tokenizer still require caller audit; no user model/database deletion. #437 merged `60ec5233f80d3ad4c46329ab2ba92d466f4a01c8`: 29/29 workflows, 37/37 checks, Review CLEAN, 2153 tests (2067 PASS, 86 SKIP). Current candidate pending Hosted CI and Review.
+
+## 2026-12-06 TF15Bert retirement — first active boundary (#437 merged)
+
+Owner explicitly retired the TensorFlow 1.5 model scenario. Limit shared production CLI ModelType choices to the three existing PyTorch models, retaining PytorchMMBERT default and both aliases. Explicit TF15Bert/unknown values fail argument parsing, with no fallback. Stage 3 direct computation also rejects unsupported types before reads/writes; remove TF probability matrix parsing and index mapping, retain exact literal PyTorch labels and count-mismatch guard. Adjust model-specific tests to the three supported types and add rejection coverage. This first batch does not claim complete repository removal: Stage 2 legacy renderer/dispatch, model-directory selection, historical checkpoint code and dependency manifests remain for caller audit and removal in a following batch; shared tokenizer/data paths and TRV_deploy snapshot not touched. Do not delete user model files or rewrite Git history. Historical read-only access to already-completed data remains separate from TF training/inference support. No new module/workflow. Exact-head CI/Review pending, real model acceptance unchanged.
+
+## 2026-12-06 Stage 3 literal PyTorch prediction labels (#436 merged)
+
+PyTorch `TextClassification_transformers.PredictSamples` writes one literal label per line; TF15Bert `run_classifier.py` writes numeric probability columns. Existing default pandas parsing coerces literal NA/NULL to missing and numeric-only labels to numbers: standalone real pandas 2.2.3 reproduction with NA/NULL/001 yielded [nan,nan,1.0], with dtype=str and keep_default_na=False returned ["NA","NULL","001"]. This is a synthetic format reproduction, not evidence those labels exist in the deployed model or an incident. Apply string/no-default-NA read options only for existing PYTORCH_MODEL_TYPES; TF numeric parsing and row-count guard unchanged. One regression uses real pandas and private TSVs through isolated actual Stage 3 computation, asserts all three PyTorch paths and TF mapping before source lookup/output; no new module, no label set normalization or model gate. Hosted CI/Review pending; no real model/WorkPool acceptance.
+
+## 2026-12-06 Stage 3 result alignment (#435 merged)
+
+Inspected `BertScript/CombineTestResult.py` at main `4b1fa8f4`: after the sampleSrc read and stable prediction TSV read, unequal row counts previously only logged a warning and continued index-based mapping, source lookup, output and handoff. Reject mismatched counts with `RESULT_SAMPLE_COUNT_MISMATCH` immediately after logging, before mapping, lookup, data export or Stage 4 handoff. Existing lifecycle leaves the acquired workspace running; no automatic retry, rename-back, deletion or repair. Equal-count TF15Bert/PyTorch paths retain the old mapping; count equality does not establish row identity, ordering or model-label correctness. Two regression methods cover both mismatch directions including zero rows for both model families and equal-count continuation via isolated mocks of the actual computation and lifecycle. No new module or tool. Exact-head `9429f4ff8cc4b49aeb848f016feb1d1dcbb347ff`: 25/25 workflows, 29/29 checks, Review CLEAN; 2146 tests, 86 SKIP, 0 failures. Merged `62e45c2ce17d0eda30e651c530db45d47c2b903e`. #434 postmerge 38/38. No real model or WorkPool execution.
+
+## 2026-12-06 SQLite sampleSrc explicit read boundary (#434 merged)
+
+Owner clarified normal dataset readers should consume sampleSrc only. Supersede initial #434 generic discovery filter: restore stage_sql.py and data/df_utils.py exactly to main; do not hide arbitrary tables from generic readers. Explicitly select sampleSrc in CombineTestResult test DB (1), Test_result_Vis known dfOutputer/summary output DB reads (5), RawAndPredictionMerger DFPreambleCols_df_ALL (1). Count DB producers use sampleCount_Main/FixedTest/Elasticsearch; preserve LoadDatasetCount generic reader, RAND metadata and externally supplied CZJ corpus title DB (not established sampleSrc-only). Stage 1 CZJ samples adapter and Stage 2 SQL already select sampleSrc. No table drops, writes, recovery or migration. Existing Stage 3 mock asserts explicit input table; add private SQLite AST-call regression using actual canonical reader, ordinary and both internal candidate names, with generic multi-table compatibility and unchanged bytes. Exact-head `07f5ecfa9b90b14e249452943c0498bbd8f772c4`: 38/38 workflows, 53/53 checks, Review CLEAN, four pandas/OS matrix jobs each 66 tests PASS; full discovery 2140 tests (2054 PASS, 86 SKIP). Merged `4b1fa8f45611a9d25a06572427b634ddb63e5703`. No production contamination or real WorkPool acceptance claimed.
+
+## 2026-12-06 架構收斂基準（main `4454c59842060df093fe9525e0f00d7c1e702d51`）
+
+本節更新既有收斂路由，不撤銷原 Phase 0–5 完成條件，亦不授權實機部署。#425–#432 已合併；以可互換的重複運算為範圍，保留不同政策與相容 API。八批次獨立實作由 55 收斂至 25（不是全 repo LOC 指標）。結構 census 測試為 82 tracked／69 domain-owned／13 legacy preserved／0 unclassified；canonical import audit 55 modules。證據以 #432 exact HEAD 的 Hosted CI 為準，不把後續 main push 尚未完成的檢查當成 PASS。
+
+### 四階段實際呼叫鏈（直接查閱上述 main 程式）
+
+| 責任 | 現有 owner／呼叫 | 邊界 |
+| --- | --- | --- |
+| 啟動 | `TCFMain.main` → planArguments → Windows DLL preflight（test 模式）→ prepare_startup_taxonomy → activateArguments | Doctor/self-test 提前分流；LocalOnly 預設不變；SmartMerge 在 activation 前準備 run-local 雙表，不授權來源寫回 |
+| 調度 | `pipeline/orchestrator.py::PipelineOrchestrator.run` | convert → classify；test is not True 時返回，不觸發後兩階段或 delivery |
+| Stage 1 | `TCFMain.DataConvert` → `pipeline.commands.dataset_command` → `DatasetConverter/DataConverter.py` | 資料整理及 handoff |
+| Stage 2 | `TCFMain.RunClassfier` → classifier_command → RunClassfier.py | 訓練／推論；保留模型既有 label contract |
+| Stage 3 | `TCFMain.CombineTestResult` → combine_command → CombineTestResult.py | test 路徑才合併預測與原始文本 |
+| Stage 4 | `TCFMain.TestResultVis` → visualization_command → Test_result_Vis.py | test 路徑才視覺化；SDSMS 類型再執行 raw/prediction merge |
+| 交付 | `PipelineOrchestrator` → deliver → `BackupAndClean` | 不額外引入自動重試或清理；原 WorkPool policy 繼續適用 |
+
+既有結構 Gate 在 Windows、Ubuntu 各 48 tests PASS，結果為 `PASS_STRUCTURAL_BOUNDARIES_EXTERNAL_GATES_PENDING`；[證據](https://github.com/hun186/text-category-profiler/actions/runs/47610504237)。[完整 discovery](https://github.com/hun186/text-category-profiler/actions/runs/47610504351) 2139 tests、86 SKIP、0 failures；[BL-002 跨平台](https://github.com/hun186/text-category-profiler/actions/runs/47610504118) 通過。這些是隔離／Hosted 驗收，非正式資料或 GPU 執行。
+
+### 後續收斂路由
+
+- 停止把零星去重本身當成開發目標；相同名稱不等同相同契約，特別保留 MKDIR、filename normalizer、basename、LinkFiller、MP Launcher 差異。MP worker/pickle/Windows spawn 的外部語意尚未驗證，不強制統一。
+- 現有 startup、四階段及 WorkPool owner 已明確，不新增平行 orchestrator、額外管理工具或重複驗收框架。後續只處理實際證明的依賴或正確性缺口；保留 8 個相容入口與 TRV_deploy snapshot。
+- 五項 external gates：external/dynamic callers、真實 Windows GUI、模型/GPU、WorkPool/network filesystem、正式 SQLite/recovery 均仍 UNVERIFIED。BL-002 的實際 Auto-Collector committed snapshot 與 Windows 私有 WorkPool 驗收仍待執行，維持 `LocalOnly` 預設及原有 fail-closed 行為。
+- BL-001、BL-002 仍 In Progress；未核准正式資料異動、writeback 或部署。
+
 ## 2026-11-24 最新結構驗證（與正式 BL-001 結案分開）
 
 - Git-tracked `text_category_profiler/` 目前已由雙 manifest 覆蓋 **77 個檔案：64 領域 owned、13 保全的 legacy 相容／vendor／空標記，0 未分類**；`scripts/bl001_package_census.py` 會檢查每個已追蹤檔案、legacy 原始 Git blob 與 canonical 目的地。這是 ownership，不是證明 64 個檔案皆跨多 stage 被實際呼叫。
@@ -133,6 +200,30 @@ text_category_profiler/
 - [ ] 若需要 compatibility shim，加入針對舊 import path 的測試並記錄移除條件。
 
 ### BL-001 可供內網維護窗口採納的小型重構（2026-11-09）
+
+- **2026-12-06 legacy text/sort (#432 merged):** `LinkFillerOld` 三份、`CapWords` (DatasetConverter/core) 兩份、`atoi`/`natural_keys` 各兩份及 `ShowStepCostTime` 兩份收斂至既有 text.pattern_matching/core.collection_utils/core.timing；保留 BertScript 不同的 CapWords 及所有新版 LinkFiller。刻意保留舊 URL 行為（包括 ../ 的非標準拼接），不視為 URL 正規化或安全修正；保留自然排序、大小寫、clock provider 與 log 格式。兩項既有 suite regression；不新增模組/workflow。re-export 的 __module__ 及 provider globals monkeypatch 相容性未外部實測。初版 21/23 Hosted CI、26/31 checks、Review CLEAN，BL-002 parser fixture 依賴 canonical CapWords AST 定義。修正為 legacy/canonical 保留同簽名 wrapper、委派共用函式，原 BL-002 parser 與整合 startup 驗收測試不改，新增 wrapper delegate 測試。修正後 exact-head `24141c0f607370ae0456eec4c8d2f75db03230e9` 23/23 Hosted CI、31/31 checks、Review CLEAN、2139 tests (2053 PASS, 86 SKIP)，squash merge `4454c59842060df093fe9525e0f00d7c1e702d51`。BL-002 difference 194/194、Python 3.14 106/106、review-panel 41/41、browser 7/7 均在 Windows/Ubuntu 通過；post-merge CI 另行確認。
+
+
+- **2026-12-06 path/grouping (#431 merged):** 兩份相同 `PathSEP` 與 `RemoveIlleagalCharForFileNameForLatex` 由 legacy wrapper 延遲委派既有 `core/utilities_path.py`，保持名稱/簽名；兩份相同 `SplitList`、`removekey` 集中既有 `core/collection_utils.py`。保留分隔符優先順序、檔名替換、切分/空片段/例外與 dict 淺複製；不碰不同的 MKDIR、fileNameNormalizer、basename 與 MP Launcher。新增兩項回歸測試（path provider 隔離 AST fixture，非整模組實機 import）；無新增 module/workflow；exact-head 23/23 Hosted CI、31/31 checks、Review CLEAN、2137 tests (2051 PASS, 86 SKIP)，squash merge ae82c0746a3093263070df09638b02c03ab6d1c0。外部 reflection/pickle 仍未驗證。
+
+
+- **2026-12-06 pattern matching (#430 merged):** 兩個 stage utilities 與 canonical TextProcessor_utils 的 `CheckStringWithPatterns`、`CheckStringWithRePatterns` 完全相同，集中至僅 stdlib `re` 的 `text/pattern_matching.py`。維持舊 import 名稱、簽名、first-match 與 regex match 非 search、原例外語意。re-export __module__ 改變，外部 introspection/pickle 或替換 provider.re 的非標準呼叫未實機驗證。既有 suite 新增兩項測試、ownership 82 tracked/69 canonical/13 legacy、canonical modules 55；exact-head 23/23 Hosted CI、25/25 checks、Review CLEAN、2135 tests (2049 PASS, 86 SKIP)，squash merge 1cea7254a6c147f10906231e524fc197b8ea2321。
+
+
+- **2026-12-06 timing/slicing (#429 merged):** `timeNow` 四份（包含 canonical MP logger）與 stage `ShowElapsedTime` 兩份集中至 dependency-free `core/timing.py`，保留原 clock provider、參數與列印/回傳；canonical elapsed 另有回傳值與預設值，不改。`OffsetWrap` 三份與 stage `wrap` 兩份移至既有 `core/collection_utils.py`，保留原切片行為；canonical 有 pieceUBD 上限不改。切片 re-export __module__ 改變，外部 introspection/pickle 未實機驗證。兩項既有 suite 回歸測試、ownership 81 tracked/68 canonical/13 legacy、canonical modules 54。初版 CI 因新增行尾空白及既有 MP clock AST contract 失敗；移除新增空白並讓 canonical MP clock 使用相同 delegate，保留既有 legacy MP import 與測試原樣。修正後 exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、2133 tests (2047 PASS, 86 SKIP)，squash merge e684ebfda06e7834f19f571fa3a4910abad5f648。
+
+
+- **2026-12-06 hashing (#428 merged):** 三份 `hash`/`hasher` 的相同 digest 邏輯集中到 `core/hashing.py`；保留原本函式名稱、簽名、hashlib provider、演算法選擇順序、Unicode/bytes 行為與原例外語意，不改任何分類、SampleID、雜湊演算法或既有資料。兩項既有 suite 回歸方法，ownership 80 tracked/67 canonical/13 legacy、canonical module count 53。exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、2131 tests (2045 PASS, 86 SKIP)，squash merge 0fada6f1960b49f71fd59a864660baec184e285c。
+
+
+- **2026-12-06 collection helper (#427 merged):** 三個 utilities provider 的 `UniqueList`、`ListCap` 及 BertScript/core 的 `ListDiff` 原始實作相同，集中至 dependency-free `core/collection_utils.py`，保留既有名稱、參數和順序/集合行為，DatasetConverter 有額外 print 的 ListDiff 不變。既有 import 可繼續使用，函式 __module__ 轉為共用模組；外部 introspection/pickling 相容未做實機驗證。新增必要 ownership entry 與精確計數調整、既有 regression suite 加兩項行為測試。不新增管理工具；P2 舊模組計數已修正，exact-head 24/24 Hosted CI、33/33 checks、Review CLEAN、完整 discovery 2129 tests (2043 PASS, 86 SKIP)，squash merge 59c2fc5243386d15a230d5a1bf59554fb82db970。
+
+
+- **2026-12-06 Stage-local SQLite reader (#426 merged):** 兩份相同 `dfFromSQLite3` 收斂至既有 `data.stage_sql.read_stage_sql`，維持 table/column 選擇、查詢順序、原始 index、既有連線模式及可信內部 SQL fragment 語意，新增失敗時關閉連線。兩個新測試覆蓋私有磁碟 SQLite、投影、順序、保留 index、空表選擇、無資料變更、缺表與 discovery/欄位錯誤收尾。未合併含 distinct/where/orderBy/limit 的 canonical reader，不宣稱不可信 SQL 安全；exact-head 23/23 Hosted CI、27/27 checks、正式 Review CLEAN，四組相容矩陣各 65/65（新增二項均 PASS），已合併 216790c3df69df871f49941932aab218700601ef，合併後 CI 另行確認。
+
+
+- **2026-12-06 Stage-local TSV reader (#425 merged):** 兩份相同 `TSVtodf(InputCSV, sep=',')` 委派至既有 `data.stage_tsv.read_stage_tsv`；保留逗號預設、指定分隔字元、UTF-8、無 header、QUOTE_NONE、反斜線 escape、pandas 回傳與例外，quotechar 改為跨版本非引用設定 None。既有測試檔新增 recorder、例外及真實私有 pandas roundtrip；不合併其他 provider、不新增工具。已查 exact-head 23/23 Hosted CI、27/27 checks、正式 Codex Review CLEAN、四組 pandas 平台矩陣各 63/63（新增三項皆 PASS），squash merge ef90a102b3dc12a9a4daa7d7754e55f15d526b09。BL-001 In Progress；未做 Windows 實機或 WorkPool 驗收。
+
 
 - 已將 `DatasetConverter.df_utils.dfToTSV(df, OutputFN)` 與 `BertScript.df_utils.dfToTSV(df, OutputFN)` 的**相同** stage-local TSV 格式規則收斂到 `text_category_profiler.data.stage_tsv.write_stage_tsv`，保留兩個呼叫端既有 API、錯誤傳遞與 UTF-8／TAB／無 header/index 的格式語意；對應 characterization + optional pandas bytes regression。**不**將含 `multicoreJob.ComputeNProcess` 的 canonical `text_category_profiler.data.df_utils.dfToTSV` 合併，亦未變更 WorkPool、模型或 GUI。
 - 這是 `df_utils` 去重的**有限批次**；仍有其他版本與外部 callers 未驗證，以上 Phase 0 的全家族項目維持 `[ ]`。實機部署、資料流程及 GPU acceptance 不在 Hosted 測試範圍；部署候選摘要見 `docs/release-prep/bl001-stage-local-tsv.md`。

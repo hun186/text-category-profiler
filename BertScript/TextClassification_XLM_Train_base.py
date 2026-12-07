@@ -3,7 +3,6 @@
 import os
 from sklearn.metrics import precision_recall_fscore_support
 from sklearn.metrics import accuracy_score
-from transformers import TFXLMRobertaModel
 from transformers import AutoTokenizer
 
 from transformers import pipeline

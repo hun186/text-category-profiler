@@ -33,13 +33,8 @@ class fileNameNormalizer:
         return fileName.replace("\\","/")
 
 def PathSEP(filePath):
-    if "/" in filePath:
-        SEP = "/"
-    elif "\\" in filePath:
-        SEP = "\\"
-    else:
-        SEP = os.path.sep
-    return SEP
+    from text_category_profiler.core.utilities_path import PathSEP as shared
+    return shared(filePath)
 
 class pathSpliter:
     def proc(filePath):
@@ -235,22 +230,16 @@ class ListDivider:
         return result
     
 def CapWords(s, ignorePreposition = True):
-    #print("CapWords", s)
-    if all([ignorePreposition,
-            s in ["and","of","to","on","above","below","under",
-                  "at","a","an","the"],
-            ]):
-        return s
-    else:
-        lst = [word[0].upper() + word[1:] for word in s.split()]
-        return " ".join(lst)
+    from text_category_profiler.text.pattern_matching import CapWords as shared
+    return shared(s, ignorePreposition=ignorePreposition)
         
 
 
 
 
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 
 def getFileModTime(file):
     fname = pathlib.Path(file)
@@ -261,68 +250,26 @@ def getFileModTime(file):
     return result
 
 def ShowElapsedTime(start_time):
-    elapsed_time = time.time() - start_time
-    print("It has been passed for {:.4f} seconds".format(elapsed_time))
+    from text_category_profiler.core.timing import show_legacy_elapsed_time
+    return show_legacy_elapsed_time(start_time, time)
     
 def ShowStepCostTime(start_time, JobName = ""):
-    elapsed_time = time.time() - start_time
-    print("It cost {:.4f} seconds for this job {}".format(elapsed_time, JobName)) 
+    from text_category_profiler.core.timing import show_step_cost_time
+    return show_step_cost_time(start_time, JobName, time)
 
-def UniqueList(InputList):
-    result = []
-    for x in InputList:
-        if x not in result:
-            result.append(x)
-        else:
-            continue
-    return result
+from text_category_profiler.core.collection_utils import UniqueList
 def ListDiff(List1,List2):#Output:List1-List2
     s = set(List2)
     print("List1, List2",List1, List2)
     return [x for x in List1 if x not in s]
 
-def ListCap(List1,List2):#Output:List1-List2
-    return list(set(List1) & set(List2))
+from text_category_profiler.core.collection_utils import ListCap
 
-def SplitList(data, nChunks = 2):
-    result = []
-    nElemInSubList = int(len(data)/nChunks)
-    cong = len(data) % nChunks
-    #if len(data) % nChunks != 0:
-        #nElemInSubList += 1
-    for i in range(nChunks):
-        if i <= cong-1:
-            chunk = data[0:nElemInSubList+1]
-            data = data[nElemInSubList+1:]
-        else:
-            chunk = data[0:nElemInSubList]
-            data = data[nElemInSubList:]
-        result.append(chunk)
-    return result
-    return [
-        data[x:x+nElemInSubList] 
-        for x in range(0, len(data), nElemInSubList)]
+from text_category_profiler.core.collection_utils import SplitList
 
-def CheckStringWithPatterns(string, PatternList):
-    for pat in PatternList:
-        if pat in string:
-            return True, pat
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithPatterns
 
-def CheckStringWithRePatterns(string, RePatternDict):
-    '''
-    RePatternDict = {
-        "setn.com":["^((?!News.aspx).)*$"],
-        "mirrormedia.mg":[".*/category/.*",
-                         ".*/section/.*"],
-                    ]
-    '''
-    for key in RePatternDict.keys():
-        if key in string:
-            for regex in RePatternDict[key]:                
-                if re.match(regex,string) != None:
-                    return True, regex
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithRePatterns
 
 def getMFNFromFN(FN):
     r'''
@@ -391,19 +338,7 @@ def LinkFiller(Link, CtrlPath, SpecLinkFiller=None):
             Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def BackUp(FileName):
     if "." in FileName:
@@ -436,11 +371,8 @@ def RemoveIlleagalCharForFileName(title, Mode = "FileName"):
     return result
 
 def RemoveIlleagalCharForFileNameForLatex(text):
-    result = text
-    IlleagalSet = ['/','\\',':','?','\"','<','>','|','\n','\xa0','\t','*']
-    for x in IlleagalSet:
-        result = result.replace(x,"_")
-    return result
+    from text_category_profiler.core.utilities_path import RemoveIlleagalCharForFileNameForLatex as shared
+    return shared(text)
 
 class strQ2BConverter:
     """ 全型字母、數字、括弧、空白轉半型 """
@@ -456,34 +388,15 @@ class strQ2BConverter:
         
         
 def hash(data, method="sha512"):
-    m = getattr(hashlib, method)()
-    if data == None:
-        return None
-    try:
-        m.update(data)
-    except:
-        data = data.encode('utf-8')
-        m.update(data)
-    return m.hexdigest()
+    from text_category_profiler.core.hashing import digest
+    return digest(data, method, hashlib)
 
-def wrap(s, w):
-    return [s[i:i + w] for i in range(0, len(s), w)]
+from text_category_profiler.core.collection_utils import wrap
 
-def OffsetWrap(s, StartOffset, ChunkUnit):
-    return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+from text_category_profiler.core.collection_utils import OffsetWrap
 
-def atoi(text):
-    return int(text) if text.isdigit() else text
+from text_category_profiler.core.collection_utils import atoi
 
-def natural_keys(text):
-    '''
-    alist.sort(key=natural_keys) sorts in human order
-    http://nedbatchelder.com/blog/200712/human_sorting.html
-    (See Toothy's implementation in the comments)
-    '''
-    return [ atoi(c) for c in re.split(r'(\d+)', text) ]
+from text_category_profiler.core.collection_utils import natural_keys
 
-def removekey(d, key):
-    r = dict(d)
-    del r[key]
-    return r
+from text_category_profiler.core.collection_utils import removekey

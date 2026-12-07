@@ -327,5 +327,151 @@ class StageSQLiteTests(unittest.TestCase):
                     anchor.close()
 
 
+class StageSQLiteReaderTests(unittest.TestCase):
+    def reader(self, path, connect, pd):
+        source = (ROOT / path).read_text(encoding="utf-8-sig")
+        methods = [node for node in ast.parse(source).body
+                   if isinstance(node, ast.FunctionDef)
+                   and node.name == "dfFromSQLite3"]
+        self.assertEqual(len(methods), 1)
+        db = type("DB", (), {})()
+        db.connect = connect
+        namespace = {"lite": db, "pd": pd}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), path, "exec"),
+             namespace)
+        return namespace["dfFromSQLite3"]
+
+    def test_private_sqlite_projection_order_and_legacy_indexes(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+
+        class Tracked(sqlite3.Connection):
+            def close(self):
+                self.was_closed = True
+                super().close()
+
+        with tempfile.TemporaryDirectory(prefix="bl001-stage-reader-") as tmp:
+            path = Path(tmp) / "fixture.sqlite3"
+            with closing(sqlite3.connect(path)) as conn:
+                conn.execute("CREATE TABLE first (text TEXT, label TEXT)")
+                conn.execute("CREATE TABLE second (text TEXT, label TEXT)")
+                conn.execute("INSERT INTO first VALUES (?, ?)", ("中文", "A"))
+                conn.execute("INSERT INTO second VALUES (?, ?)", ("測試", "B"))
+                conn.commit()
+            original = path.read_bytes()
+            for stage in STAGES:
+                with self.subTest(stage=stage):
+                    opened = []
+                    def connect(filename):
+                        conn = sqlite3.connect(filename, factory=Tracked)
+                        opened.append(conn)
+                        return conn
+                    reader = self.reader(stage, connect, pd)
+                    all_rows = reader(path)
+                    self.assertEqual(all_rows["text"].tolist(), ["中文", "測試"])
+                    self.assertEqual(all_rows.index.tolist(), [0, 0])
+                    selected = reader(path, ["second", "first"], ["label", "text"])
+                    self.assertEqual(selected.columns.tolist(), ["label", "text"])
+                    self.assertEqual(selected["label"].tolist(), ["B", "A"])
+                    self.assertEqual(selected.index.tolist(), [0, 0])
+                    self.assertEqual(reader(path, "first")["label"].tolist(), ["A"])
+                    self.assertTrue(reader(path, []).empty)
+                    with self.assertRaises(pd.errors.DatabaseError):
+                        reader(path, "missing")
+                    self.assertEqual(len(opened), 5)
+                    self.assertTrue(all(conn.was_closed for conn in opened))
+                    for conn in opened:
+                        with self.assertRaises(sqlite3.ProgrammingError):
+                            conn.execute("SELECT 1")
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_discovery_and_projection_failures_close_connection(self):
+        for stage in STAGES:
+            for case in ("discover", "columns"):
+                with self.subTest(stage=stage, case=case):
+                    events = []
+                    error = LookupError("injected discovery failure")
+                    class Connection:
+                        def execute(self, query):
+                            events.append("discover")
+                            raise error
+                        def close(self):
+                            events.append("close")
+                    def connect(filename):
+                        events.append("connect")
+                        return Connection()
+                    reader = self.reader(stage, connect, object())
+                    if case == "discover":
+                        with self.assertRaises(LookupError) as caught:
+                            reader("fixture.sqlite3")
+                        self.assertIs(caught.exception, error)
+                        self.assertEqual(events, ["connect", "discover", "close"])
+                    else:
+                        with self.assertRaises(TypeError):
+                            reader("fixture.sqlite3", "first", [None])
+                        self.assertEqual(events, ["connect", "close"])
+
+
+class SampleSrcReadBoundaryTests(unittest.TestCase):
+    def test_dataset_and_result_call_sites_select_sample_src_on_private_database(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("Optional pandas integration not available")
+        import copy
+
+        expected = {
+            "BertScript/CombineTestResult.py": 1,
+            "BertScript/Test_result_Vis.py": 5,
+            "text_category_profiler/pipeline/DataConverter_utils.py": 1,
+        }
+        provider = ast.parse((ROOT / "text_category_profiler/data/df_utils.py")
+                             .read_text(encoding="utf-8-sig"))
+        definition = next(n for n in provider.body if isinstance(n, ast.FunctionDef)
+                          and n.name == "dfFromSQLite3")
+        namespace = {"lite": sqlite3, "pd": pd}
+        exec(compile(ast.Module(body=[definition], type_ignores=[]),
+                     "canonical_reader", "exec"), namespace)
+        reader = namespace["dfFromSQLite3"]
+        with tempfile.TemporaryDirectory(prefix="sample-src-boundary-") as tmp:
+            path = Path(tmp) / "private.sqlite3"
+            names = ("sampleSrc", "__bl001_stage_" + "a" * 32,
+                     "__bl001_canonical_" + "b" * 32, "ordinary")
+            with closing(sqlite3.connect(path)) as conn:
+                for name in names:
+                    conn.execute(f'CREATE TABLE "{name}" (text TEXT)')
+                    conn.execute(f'INSERT INTO "{name}" VALUES (?)', (name,))
+                conn.commit()
+            original = path.read_bytes()
+            for filename, count in expected.items():
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8-sig"))
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name)
+                         and n.func.id == "dfFromSQLite3"
+                         and (filename != "text_category_profiler/pipeline/DataConverter_utils.py"
+                              or (n.args and isinstance(n.args[0], ast.Attribute)
+                                  and n.args[0].attr == "DFPSQL"))]
+                self.assertEqual(len(calls), count, filename)
+                for call in calls:
+                    with self.subTest(filename=filename, line=call.lineno):
+                        self.assertEqual(len(call.args), 1)
+                        self.assertEqual(len(call.keywords), 1)
+                        self.assertEqual(call.keywords[0].arg, "tableList")
+                        self.assertEqual(ast.literal_eval(call.keywords[0].value), "sampleSrc")
+                        expr = copy.deepcopy(call)
+                        expr.args = [ast.Constant(str(path))]
+                        result = eval(compile(ast.fix_missing_locations(ast.Expression(expr)),
+                                              filename, "eval"),
+                                      {"dfFromSQLite3": reader})
+                        self.assertEqual(result["text"].tolist(), ["sampleSrc"])
+            # Generic read-all and explicit non-sample tables retain their contract.
+            self.assertEqual(reader(path)["text"].tolist(), list(names))
+            self.assertEqual(reader(path, tableList="ordinary")["text"].tolist(),
+                             ["ordinary"])
+            self.assertEqual(path.read_bytes(), original)
+
+
 if __name__ == "__main__":
     unittest.main()

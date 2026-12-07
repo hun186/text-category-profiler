@@ -151,5 +151,72 @@ class SharedStageTSVTests(unittest.TestCase):
                     self.assertEqual(actual_path.read_bytes(), expected)
 
 
+class SharedStageTSVReaderTests(unittest.TestCase):
+    def legacy_reader(self, provider, read_csv):
+        source = (ROOT / provider).read_text(encoding="utf-8-sig")
+        functions = [node for node in ast.parse(source).body
+                     if isinstance(node, ast.FunctionDef) and node.name == "TSVtodf"]
+        self.assertEqual(len(functions), 1)
+        class Pandas:
+            pass
+        pd = Pandas()
+        pd.read_csv = read_csv
+        scope = {"pd": pd}
+        exec(compile(ast.Module(body=functions, type_ignores=[]), provider, "exec"), scope)
+        return scope["TSVtodf"]
+
+    def test_default_comma_and_explicit_tab_keep_original_reader_contract(self):
+        for provider in STAGE_PROVIDERS:
+            calls = []
+            result = object()
+            def read_csv(*args, **kwargs):
+                calls.append((args, kwargs))
+                return result
+            reader = self.legacy_reader(provider, read_csv)
+            self.assertIs(reader("default.csv"), result)
+            self.assertIs(reader("explicit.tsv", sep="\t"), result)
+            for (args, kwargs), filename, sep in zip(
+                calls, ("default.csv", "explicit.tsv"), (",", "\t"), strict=True
+            ):
+                self.assertEqual(args, (filename,))
+                self.assertEqual(kwargs, {
+                    "sep": sep, "quoting": csv.QUOTE_NONE, "quotechar": None,
+                    "escapechar": "\\", "encoding": "utf-8", "header": None,
+                })
+
+    def test_reader_error_propagates_without_retry(self):
+        for provider in STAGE_PROVIDERS:
+            calls = []
+            failure = ValueError("injected read failure")
+            def read_csv(*args, **kwargs):
+                calls.append(args)
+                raise failure
+            reader = self.legacy_reader(provider, read_csv)
+            with self.assertRaises(ValueError) as caught:
+                reader("bad.tsv", "\t")
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(calls, [("bad.tsv",)])
+
+    def test_private_real_pandas_roundtrip(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("pandas is optional for dependency-light tests")
+        data = pd.DataFrame([
+            ["TW Affairs", '中文\t含引號"與反斜線\\'],
+            ["TW Security", "跨行\n內容"],
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixture.tsv"
+            write_stage_tsv(data, target)
+            for provider in STAGE_PROVIDERS:
+                reader = self.legacy_reader(provider, pd.read_csv)
+                pd.testing.assert_frame_equal(reader(target, "\t"), data)
+                pd.testing.assert_frame_equal(
+                    reader(io.StringIO('a,b\n"c",d\n')),
+                    pd.DataFrame([["a", "b"], ['"c"', "d"]]),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
 import argparse
+import sys
 from dataclasses import FrozenInstanceError
 import unittest
 
@@ -70,6 +71,27 @@ class StageCommandTests(unittest.TestCase):
             "python BertScript/Test_result_Vis.py" + FORWARDED,
             command.render_shell(),
         )
+
+    def test_prepared_invocations_preserve_literal_windows_paths_and_skip_root_flags(self):
+        path = r"C:\\Work Folder\\分類 & (資料) %PATH% !"
+        args = forwarding_args(PreparedTaxonomy=True, TopicTreeDir=path,
+            TopicTreeFiles="TopicTree.csv,TopicTree_AK4.csv",
+            doctor=False, self_test=None, require_cuda=False)
+        for factory in (dataset_command, classifier_command, combine_command, visualization_command):
+            with self.subTest(factory=factory.__name__):
+                command = factory(args)
+                argv = command.invocation(args)
+                self.assertEqual(argv[:2], (sys.executable, command.script))
+                self.assertIn("--TopicTreeDir=" + path, argv)
+                self.assertIn("--PreparedTaxonomy=True", argv)
+                self.assertIn("--modelDir=directory with spaces", argv)
+                self.assertFalse(any(x.startswith(("--doctor=", "--self_test=", "--require_cuda="))
+                                     for x in argv))
+
+    def test_local_only_invocation_keeps_characterized_shell_string(self):
+        args = forwarding_args()
+        command = dataset_command(args)
+        self.assertEqual(command.invocation(args), command.render_shell())
 
     def test_visualization_command_forwards_weitech_options(self):
         args = forwarding_args(

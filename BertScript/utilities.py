@@ -17,46 +17,20 @@ def OSWALK(ROOTPATH, Extension = None):
     return result
 
 def timeNow(FMT = "%Y%m%d%H%M%S"):
-    return time.strftime(FMT, time.localtime())
+    from text_category_profiler.core.timing import format_local_time
+    return format_local_time(FMT, time)
 
 def ShowElapsedTime(start_time):
-    elapsed_time = time.time() - start_time
-    print("It has been passed for {:.4f} seconds".format(elapsed_time)) 
+    from text_category_profiler.core.timing import show_legacy_elapsed_time
+    return show_legacy_elapsed_time(start_time, time)
 
-def UniqueList(InputList):
-    result = []
-    for x in InputList:
-        if x not in result:
-            result.append(x)
-        else:
-            continue
-    return result
-def ListDiff(List1,List2):#Output:List1-List2
-    s = set(List2)
-    return [x for x in List1 if x not in s]
-def ListCap(List1,List2):#Output:List1-List2
-    return list(set(List1) & set(List2))
+from text_category_profiler.core.collection_utils import UniqueList
+from text_category_profiler.core.collection_utils import ListDiff
+from text_category_profiler.core.collection_utils import ListCap
 
-def CheckStringWithPatterns(string, PatternList):
-    for pat in PatternList:
-        if pat in string:
-            return True, pat
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithPatterns
 
-def CheckStringWithRePatterns(string, RePatternDict):
-    '''
-    RePatternDict = {
-        "setn.com":["^((?!News.aspx).)*$"],
-        "mirrormedia.mg":[".*/category/.*",
-                         ".*/section/.*"],
-                    ]
-    '''
-    for key in RePatternDict.keys():
-        if key in string:
-            for regex in RePatternDict[key]:                
-                if re.match(regex,string) != None:
-                    return True, regex
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithRePatterns
 
 def getMFNFromFN(FN):
     r'''
@@ -88,19 +62,7 @@ def LinkFiller(Link, CtrlPath):
         Link = HomeLink+"/"+Link
     return Link
 
-def LinkFillerOld(Link, CtrlPath):
-    CtrlDir = "/".join(CtrlPath.split("/")[:-1])
-    HomeLink = "/".join(CtrlPath.split("/")[0:3])
-    if Link.startswith("."):
-        Link = CtrlDir+'.'.join(Link.split(".")[1:])
-    elif Link.startswith("/"):
-        Link = HomeLink+Link
-    elif Link.startswith("#"):
-        Link = CtrlPath.split("#")[0]+"#"+Link.split("#")[1]
-    #elif (not Link.startswith("http")) and ("aspx" in Link):
-    elif (not Link.startswith("http")) and (not Link.startswith("/")):
-        Link = HomeLink+"/"+Link
-    return Link
+from text_category_profiler.text.pattern_matching import LinkFillerOld
 
 def MKDIR(DirName):
     os.makedirs(DirName, exist_ok=True)
@@ -113,18 +75,9 @@ def RemoveIlleagalCharForFileName(title):
     return result
 
 def hash(data, method="sha512"):
-    m = getattr(hashlib, method)()
-    if data == None:
-        return None
-    try:
-        m.update(data)
-    except:
-        data = data.encode('utf-8')
-        m.update(data)
-    return m.hexdigest()
+    from text_category_profiler.core.hashing import digest
+    return digest(data, method, hashlib)
 
-def wrap(s, w):
-    return [s[i:i + w] for i in range(0, len(s), w)]
+from text_category_profiler.core.collection_utils import wrap
 
-def OffsetWrap(s, StartOffset, ChunkUnit):
-    return [s[i:i + ChunkUnit] for i in range(0, len(s), StartOffset)]
+from text_category_profiler.core.collection_utils import OffsetWrap

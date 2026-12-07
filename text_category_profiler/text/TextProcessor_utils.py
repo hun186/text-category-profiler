@@ -184,26 +184,9 @@ class TxtFileHashDictBuilder:
             hashDict[file] = hashval
         return hashDict
     
-def CheckStringWithPatterns(string, PatternList):
-    for pat in PatternList:
-        if pat in string:
-            return True, pat
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithPatterns
 
-def CheckStringWithRePatterns(string, RePatternDict):
-    '''
-    RePatternDict = {
-        "setn.com":["^((?!News.aspx).)*$"],
-        "mirrormedia.mg":[".*/category/.*",
-                         ".*/section/.*"],
-                    ]
-    '''
-    for key in RePatternDict.keys():
-        if key in string:
-            for regex in RePatternDict[key]:                
-                if re.match(regex,string) != None:
-                    return True, regex
-    return False, None
+from text_category_profiler.text.pattern_matching import CheckStringWithRePatterns
 
 def removeLinesWithPattern(inputFileName, outputFileName=None,RePatternDict = None):
     if RePatternDict == None:

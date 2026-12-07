@@ -38,8 +38,8 @@
 | 面向 | 目前狀態 | 證據位置 |
 | --- | --- | --- |
 | 主要語言 | Python | `TCFMain.py`, `DatasetConverter/*.py`, `BertScript/*.py` |
-| Framework / runtime | Python 腳本；BERTScript requirements 宣告 TensorFlow >= 1.11.0；視覺化腳本使用 Dash/Plotly 線索 | `BertScript/requirements.txt`, `BertScript/Test_result_Vis.py` |
-| 套件與 lockfile | 根目錄 `requirements.txt` 列出目前盤點的共用 runtime/test 需求；子目錄 `BertScript/requirements.txt` 保留 TensorFlow 線索；尚無 lockfile | `requirements.txt`, `BertScript/requirements.txt` |
+| Framework / runtime | Python、PyTorch／Transformers；PytorchMMBERT（預設）、PytorchXLM、PytorchRBTL3；Dash/Plotly。TF15Bert 已退役 | `requirements.txt`, `BertScript/classifier_stage.py`, `BertScript/Test_result_Vis.py` |
+| 套件與 lockfile | 根目錄 `requirements.txt` 為正式共用 runtime/test 依賴；#441 移除直接 TensorFlow 需求及舊 BertScript 專用 manifest；尚無 lockfile | `requirements.txt` |
 | 儲存與外部服務 | SQLite 中間資料、工作池檔案系統；部分 Elasticsearch 匯入／設定腳本存在但非根流程必然需求 | `BertScript/RunClassfier.py`, `DatasetConverter/elasticsearch/`, `text_category_profiler/ES_ingest_txt_to_es.py` |
 | 支援平台 | 待確認；程式含 Windows 與 Linux 路徑／平台分支 | `TCFMain.py`, `TCF_Params/TCFParameters.py` |
 
@@ -52,7 +52,7 @@
 | `DatasetConverter/` | 資料集轉換與樣本處理；內部依 `core/`、`sources/`、`adapters/` 分流 | 修改輸入資料轉 TSV／SQLite／分類資料集流程 |
 | `BertScript/` | BERT／XLM 分類、結果合併、視覺化 | 修改模型訓練／推論、分類結果合併或 Dash 視覺化 |
 | `ClassesTree/` | 類別樹與標籤工具；`data/TopicTree.csv` 為類別關係、`data/ClassTable.csv` 為中文名稱／說明／備註的獨立權威檔 | 修改 taxonomy、label tree、顯示 metadata、圖形視覺化 |
-| `TextClassificationDatasetOptimization/` | AI 代理人提示模板、taxonomy 擴充、來源索引、訓練集 PoC 與正文抓取工具 | 盤點類別缺口、連結當前議題、建立／驗證訓練文本 |
+| `TextClassificationDatasetOptimization/` | 保留主系統訓練集 PoC、推論結果評估及文件；AI 提詞、正文取得、AI 專用審核及自我迭代歸 Auto-Collector | 主系統只負責通用 taxonomy 使用與資料契約；不得重新引入爬文或 AI 工作流 |
 | `text_category_profiler/` | 依 `core`、`data`、`concurrency`、`pipeline`、`text`、`visualization`、`integrations` 分流的共用 utilities | 修改跨模組共用行為、檔案系統、SQLite、多程序或外部整合工具 |
 | `tests/` | 不依賴模型/資料的輕量功能測試 | 修改 console helper、README/requirements 契約或可無副作用測試的 utility |
 | `.codex/` | Codex current-state 記憶與路由 | 任務前後同步專案事實、流程、架構與契約 |
@@ -72,7 +72,7 @@
 1. 可執行 Python 入口與 import/call graph：`TCFMain.py`, `DatasetConverter/DataConverter.py`, `BertScript/RunClassfier.py`。
 2. CLI parser：`text_category_profiler/pipeline/TCF_utils.py` 的 `ClassfierOptionParser()`。
 3. 流程常數與預設路徑：`TCF_Params/TCFParameters.py`。
-4. 子目錄 manifest：`BertScript/requirements.txt`。
+4. 正式 runtime manifest：根 `requirements.txt`。
 5. 根 README 只作 current user-facing summary；若與程式碼衝突，以程式碼與設定為準。
 
 ## 資料、模型與產物邊界
@@ -86,7 +86,7 @@
 
 | 系統／專案 | 本專案依賴方式 | 交接契約 | 可用性／限制 |
 | --- | --- | --- | --- |
-| TensorFlow BERT runtime | `BertScript` requirements 與分類腳本 | 模型 checkpoint、vocab、TSV dataset | 版本與安裝流程待確認 |
+| PyTorch／Transformers runtime | 根 `requirements.txt` 與分類腳本 | 模型 checkpoint、vocab、TSV dataset | GPU／CUDA 與正式 WorkPool 驗收仍待完成 |
 | Elasticsearch | 匯入工具／設定樣本線索 | index、bulk ingestion 參數 | 非根流程必然需求；服務可用性待確認 |
 | 工作池檔案系統 | `TCFMain.py` 與參數使用任務目錄 | workID directory、dataset/output files | 真實路徑與資料規則待確認 |
 
@@ -102,3 +102,5 @@
 - [ ] 哪些 sample/data 應留在 Git，哪些應移出或加入 ignore。
 - [ ] `BertScript/` 中第三方 BERT/Dash 範例內容與本專案維護邊界。
 - [ ] 是否仍需要 README 中原本描述的 SRA／RAG 專案資訊，或該內容屬於錯置文件。
+
+**ATEI 跨專案邊界（2026-12-02）：** `hun186/text-category-profiler-auto-collector` 的 `TextClassificationDatasetOptimization/ChatGPT提問模板/2-1.TopicTree_old.csv`、`2-2.ClassTable_old.csv` 為 AI 擴增的持續迭代基準；主系統原有 `ClassesTree/data/` 與既有 CLI 不變。規劃明確設定的外部已提交雙表快照載入、衝突診斷及 per-run 固定有效版本；未實作前不得宣稱自動同步。AI 專用功能先移植並驗收，才另案移除本 repo 舊實作。

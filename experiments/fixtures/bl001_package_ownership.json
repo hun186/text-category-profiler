@@ -49,7 +49,17 @@
       "kind": "package_initializer"
     },
     {
+      "path": "text_category_profiler/core/collection_utils.py",
+      "domain": "core",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/core/conformer.py",
+      "domain": "core",
+      "kind": "domain_module"
+    },
+    {
+      "path": "text_category_profiler/core/hashing.py",
       "domain": "core",
       "kind": "domain_module"
     },
@@ -70,6 +80,11 @@
     },
     {
       "path": "text_category_profiler/core/progress_utils.py",
+      "domain": "core",
+      "kind": "domain_module"
+    },
+    {
+      "path": "text_category_profiler/core/timing.py",
       "domain": "core",
       "kind": "domain_module"
     },
@@ -259,6 +274,11 @@
       "kind": "domain_module"
     },
     {
+      "path": "text_category_profiler/pipeline/taxonomy_merge.py",
+      "domain": "pipeline",
+      "kind": "domain_module"
+    },
+    {
       "path": "text_category_profiler/pipeline/TCF_utils.py",
       "domain": "pipeline",
       "kind": "domain_module"
@@ -277,6 +297,11 @@
       "path": "text_category_profiler/text/__init__.py",
       "domain": "text",
       "kind": "package_initializer"
+    },
+    {
+      "path": "text_category_profiler/text/pattern_matching.py",
+      "domain": "text",
+      "kind": "domain_module"
     },
     {
       "path": "text_category_profiler/text/similarity_utils.py",
