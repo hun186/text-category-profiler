@@ -107,6 +107,20 @@ class RuntimeDependencyContractTests(unittest.TestCase):
             for node in tree.body
         ))
 
+    def test_stage4_tulip_linux_x86_64_compatibility_pin(self):
+        # Same-runner native SIGILL reproduction and full Layer A:
+        # https://github.com/hun186/text-category-profiler/actions/runs/47789742695
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        declarations = [
+            line.split("#", 1)[0].strip().replace(" ", "").lower()
+            for line in requirements.splitlines()
+            if line.split("#", 1)[0].strip().lower().startswith("tulip-python")
+        ]
+        self.assertCountEqual(declarations, [
+            'tulip-python==6.0.0;sys_platform=="linux"andplatform_machine=="x86_64"',
+            'tulip-python;sys_platform!="linux"orplatform_machine!="x86_64"',
+        ])
+
     def test_stage4_pins_dash3_compatible_visdcc(self):
         # visdcc 0.0.50 imports a Dash 3-removed component loader.
         requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")

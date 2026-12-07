@@ -50,7 +50,10 @@ jaal-topology-viewer @ git+https://github.com/hun186/jaal-topology-viewer.git@47
 flask
 matplotlib
 networkx
-tulip-python  # Stage 4 native Louvain similarity clustering
+# Linux x86-64: 6.1.0 reproducibly SIGILLs during plugin import on EPYC 7763.
+# Paired native/Layer A evidence: Actions run 47789742695. Keep other platforms unchanged.
+tulip-python==6.0.0; sys_platform == "linux" and platform_machine == "x86_64"
+tulip-python; sys_platform != "linux" or platform_machine != "x86_64"
 plotly
 seaborn
 
