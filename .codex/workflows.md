@@ -243,3 +243,7 @@ python -c "import dash; print(dash.__version__)"
 - 先跑最相關檢查，再依風險擴大；不為小改動無條件重裝全部依賴。
 - 不把資料庫、雲端、寄信、發布、刪除或 migration 當成無副作用測試。
 - 所有未執行或失敗的檢查都在最終回報中明確區分。
+
+### BL-003 single-label metrics focused test
+
+From repository root: `python -m unittest -v tests.test_training_evaluation`. Pure in-memory, dependency-light fixtures cover confusion counts, aggregate denominators, excluded rows, no support, malformed inputs and JSON serialization. Existing full discovery includes the module. Does not execute a model, train, read production datasets, verify splits or certify BL-003 UI.
