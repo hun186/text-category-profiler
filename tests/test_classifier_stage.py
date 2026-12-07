@@ -222,16 +222,58 @@ class ClassifierStageTests(unittest.TestCase):
             isdir=lambda path: next(states), sleep=lambda seconds: None)
         self.assertEqual(calls, [("source", "destination")])
 
-    def test_pytorch_nonzero_reaches_artifact_wait(self):
-        plan = ClassifierPlan(args(), "/x_rdy_for_RunClassfier", "/m", "torch", "pytorch")
-        _, calls = self._run(plan, returns=3)
-        self.assertIn(("wait", "result"), calls)
+    def test_pytorch_nonzero_preserves_running_workspace_without_handoff(self):
+        for status in (3, 256, -1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                ready = Path(directory) / "work_rdy_for_RunClassfier"
+                ready.mkdir()
+                (ready / "test_results.tsv").write_bytes(b"partial prediction")
+                plan = ClassifierPlan(args(), str(ready), "/m", "torch", "pytorch")
+                wait, finalize, handoff, warn = (MagicMock() for _ in range(4))
+                with self.assertRaisesRegex(RuntimeError, f"system status={status}"):
+                    run_classifier_stage(plan, system=lambda _: status,
+                                         result_files=["result"], wait_until_stable=wait,
+                                         finalize=finalize, handoff=handoff, warn=warn)
+                running = ready.with_name("work_is_running_RunClassfier")
+                self.assertFalse(ready.exists())
+                self.assertEqual((running / "test_results.tsv").read_bytes(),
+                                 b"partial prediction")
+                self.assertFalse(ready.with_name("work_rdy_for_CombineTestResult").exists())
+                for callback in (wait, finalize, handoff):
+                    callback.assert_not_called()
+                warn.assert_called_once()
 
-    def test_pytorch_python_exception_warns_and_continues(self):
+    def test_pytorch_python_exception_preserves_original_error_and_stops(self):
         plan = ClassifierPlan(args(), "/x_rdy_for_RunClassfier", "/m", "torch", "pytorch")
-        _, calls = self._run(plan, raises_at="torch")
-        self.assertTrue(any(c[0] == "warn" for c in calls))
-        self.assertIn(("wait", "result"), calls)
+        failure = OSError("boom")
+        wait, finalize, handoff, warn, rename = (MagicMock() for _ in range(5))
+        with self.assertRaises(OSError) as caught:
+            run_classifier_stage(plan, system=MagicMock(side_effect=failure),
+                                 result_files=["result"], wait_until_stable=wait,
+                                 finalize=finalize, handoff=handoff, warn=warn, rename=rename)
+        self.assertIs(caught.exception, failure)
+        for callback in (wait, finalize, handoff):
+            callback.assert_not_called()
+        warn.assert_called_once()
+        rename.assert_called_once()
+
+    def test_background_training_launch_status_is_not_training_completion(self):
+        plan = ClassifierPlan(args(train=True, test=False),
+                              "/x_rdy_for_RunClassfier", "/m", "torch &", "pytorch")
+        wait, finalize, handoff = (MagicMock() for _ in range(3))
+        for status in (0, 1):
+            with self.subTest(status=status):
+                kwargs = dict(system=lambda _: status, rename=lambda *_: None,
+                              result_files=["result"], wait_until_stable=wait,
+                              finalize=finalize, handoff=handoff)
+                if status:
+                    with self.assertRaisesRegex(RuntimeError, "system status=1"):
+                        run_classifier_stage(plan, **kwargs)
+                else:
+                    self.assertEqual(run_classifier_stage(plan, **kwargs),
+                                     "/x_is_running_RunClassfier")
+        for callback in (wait, finalize, handoff):
+            callback.assert_not_called()
 
     def test_test_success_handoffs_to_combine(self):
         plan = ClassifierPlan(args(), "/x_rdy_for_RunClassfier", "/m", "torch", "pytorch")

@@ -74,7 +74,7 @@ def run_classifier_stage(plan, *, system=os.system,
                          result_files: Sequence[str] = (), rename=os.rename,
                          warn=lambda message: None, prepare=None,
                          finalize=lambda active: None, handoff=None):
-    """Activate and execute while retaining each legacy call-site policy."""
+    """Activate, stop on launch/child failure, and hand off successful test work."""
     if plan.model_kind not in ("pending", "pytorch") or (plan.model_kind == "pending" and prepare is None):
         raise ValueError("CLASSIFIER_UNSUPPORTED_MODEL_KIND")
     active = activate_classifier(plan, rename=rename)
@@ -87,9 +87,17 @@ def run_classifier_stage(plan, *, system=os.system,
     if active.model_kind != "pytorch":
         raise ValueError("CLASSIFIER_UNSUPPORTED_MODEL_KIND")
     try:
-        system(active.command)                  # non-zero intentionally ignored
+        status = system(active.command)
     except Exception as exc:
         warn(f"RunClassfier command failed: {exc}")
+        raise
+    # os.system returns a platform-specific status (POSIX wait status,
+    # Windows exit code). Any nonzero value is a failure, not a reason
+    # to wait on possibly incomplete prediction files.
+    if status:
+        message = f"RunClassfier command failed: system status={status}"
+        warn(message)
+        raise RuntimeError(message)
     if active.args.test is True:
         for filename in result_files:
             wait_until_stable(filename)

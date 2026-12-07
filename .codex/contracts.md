@@ -50,7 +50,7 @@
 - 權威定義：`DatasetConverter/DataConverter.py`、`BertScript/RunClassfier.py`、`TCFMain.py` 對檔名與目錄狀態的讀寫。
 - Producer／Owner：DatasetConverter stage。
 - Consumer：RunClassfier stage 與 root flow。
-- Lifecycle：Stage 2 planning 不搬移目錄；activation 保留 `_rdy_for_RunClassfier` → `_is_running_RunClassfier`，成功 test flow 在 artifact stability waits 後才交付 `_rdy_for_CombineTestResult`。Training 保留 running workspace 與背景 command marker。
+- Lifecycle：Stage 2 planning 不搬移目錄；activation 保留 `_rdy_for_RunClassfier` → `_is_running_RunClassfier`，成功 test flow 在 artifact stability waits 後才交付 `_rdy_for_CombineTestResult`。Training 保留 running workspace 與背景 command marker。Stage 2 child launch exception 或非零 system status 必須停止，不等候 artifact、不 finalize、不 handoff；保留 running workspace 及原始紀錄以供診斷。背景 shell status=0 僅代表啟動命令成功，不代表訓練完成；本變更不新增背景程序監控或自動復原。
 - 輸入：原始文字資料、固定測試資料、工作池任務與 label/topic metadata。
 - 輸出：至少一個 BERT dataset split（`train.tsv`、`dev.tsv`、`test.tsv`）與 `OnlyForRecord/`、`datasetDB/` 中間資料線索。
 - 驗證與約束：一般來源樣本在計算 split 比例前依 `OutLabel`／`text` 去重，避免相同分類樣本同時進入 train/dev/test；`DataAugmentationGoal` 在切分完成後只補足 train 中的少類 label，不得產生 dev/test 樣本；`TCFMain.py` 會檢查 dataset files 是否存在；RunClassfier 會查詢 `test.sql3`、`dataset_total_with_filename_FixedTest.sql3`、`dataset_total_with_filename_ES.sql3`。
