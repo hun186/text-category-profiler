@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from BertScript.training_evaluation import evaluate_single_label
+from BertScript.training_evaluation import evaluate_single_label, evaluate_training_strata
 
 
 class TrainingEvaluationTests(unittest.TestCase):
@@ -93,6 +93,79 @@ class TrainingEvaluationTests(unittest.TestCase):
             with self.subTest(labels=labels, rows=rows, split=split, unit=unit):
                 with self.assertRaises(ValueError):
                     evaluate_single_label(labels, rows, split=split, unit=unit)
+
+
+
+class TrainingStrataTests(unittest.TestCase):
+    def test_default_boundaries_and_unknown_separate_from_zero(self):
+        values = [None, 0, 1, 5, 6, 10, 11, 20, 21, 50, 51, 100, 101]
+        labels = [f"L{i}" for i in range(len(values))]
+        counts = {label: {"documents": value, "fragments": 1000, "training_rows": 2000}
+                  for label, value in zip(labels[1:], values[1:])}
+        result = evaluate_training_strata(labels, [(label, label) for label in labels],
+                                          split="test", unit="fragment",
+                                          training_counts=counts)
+        self.assertEqual([row["training_document_stratum"] for row in result["per_label"]],
+                         ["unknown", "zero", "1-5", "1-5", "6-10", "6-10",
+                          "11-20", "11-20", "21-50", "21-50", "51-100", "51-100", "101+"])
+        strata = result["training_strata"]["strata"]
+        self.assertEqual(sum(row["label_count"] for row in strata), len(labels))
+        self.assertEqual(sum(row["support"] for row in strata), result["evaluated_rows"])
+        self.assertEqual(result["training_strata"]["unknown_document_labels"], 1)
+        self.assertIsNone(result["per_label"][0]["training_counts"]["fragments"])
+        self.assertEqual(result["per_label"][1]["training_counts"]["training_rows"], 2000)
+        self.assertIsNone(result["training_strata"]["confidence_intervals"])
+
+    def test_custom_ranges_global_confusion_and_empty_strata(self):
+        report = evaluate_training_strata(
+            ["A", "B", "C", "D"], [("A", "B"), ("B", "B"), ("B", "A"),
+                                     ("C", "B"), (None, "D"), ("outside", "A")],
+            split="dev", unit="document",
+            training_counts={"A": {"documents": 2}, "B": {"documents": 2},
+                             "C": {"documents": 10}, "D": {"documents": 0}},
+            document_bounds=(2, 5))
+        strata = {row["key"]: row for row in report["training_strata"]["strata"]}
+        few = strata["1-2"]
+        self.assertEqual(few["labels"], ["A", "B"])
+        self.assertEqual((few["support"], few["tp"], few["fp"], few["fn"]), (3, 1, 3, 2))
+        self.assertAlmostEqual(few["macro"]["f1"]["value"], (0 + 2/5)/2)
+        self.assertAlmostEqual(few["weighted"]["f1"]["value"], (2 * (2/5))/3)
+        self.assertEqual(strata["3-5"]["label_count"], 0)
+        self.assertIsNone(strata["3-5"]["macro"]["f1"]["value"])
+        self.assertEqual(strata["zero"]["supported_labels"], 0)
+        self.assertEqual(report["unlabeled_rows"], 1)
+        self.assertEqual(report["out_of_space_rows"], 1)
+        for key in ("tp", "fp", "fn", "support"):
+            self.assertEqual(sum(row[key] for row in strata.values()),
+                             sum(row[key] for row in report["per_label"]))
+
+    def test_unknown_fields_and_counts_do_not_infer_training_exposure(self):
+        report = evaluate_training_strata(
+            ["A", "B"], [("A", "A"), ("B", "B")], split="train", unit="fragment",
+            training_counts={"A": {"documents": None, "training_rows": 12}})
+        self.assertEqual(report["training_strata"]["unknown_document_labels"], 2)
+        self.assertEqual(report["per_label"][0]["training_counts"],
+                         {"documents": None, "fragments": None, "training_rows": 12})
+        self.assertIsNone(report["per_label"][1]["training_counts"]["training_rows"])
+        self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
+
+    def test_invalid_counts_or_bounds_rejected_before_reading_rows(self):
+        def forbidden():
+            self.fail("invalid metadata must be rejected before reading rows")
+            yield None
+        for counts in (None, {"B": {"documents": 1}}, {"A": {"documents": True}},
+                       {"A": {"documents": -1}}, {"A": {"documents": 1.5}},
+                       {"A": {"docs": 1}}, {"A": None}):
+            with self.subTest(counts=counts):
+                with self.assertRaises(ValueError):
+                    evaluate_training_strata(["A"], forbidden(), split="test",
+                                             unit="fragment", training_counts=counts)
+        for bounds in ((), (0,), (True,), (5, 5), (10, 5), (1.5,), "5"):
+            with self.subTest(bounds=bounds):
+                with self.assertRaises(ValueError):
+                    evaluate_training_strata(["A"], forbidden(), split="test",
+                                             unit="fragment", training_counts={},
+                                             document_bounds=bounds)
 
 
 if __name__ == "__main__":
