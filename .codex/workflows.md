@@ -257,3 +257,5 @@ From repository root: `python -m unittest -v tests.test_training_evaluation`. Pu
 - BL-003 row drill-down: `python -m unittest -v tests.test_evaluation_drilldown` from root, all per-label metric counts, each confusion cell, stratum support, cross-stratum FP, excluded rows, stable pagination/null order, literal search, snapshot identity and malformed/tampered inputs. Metadata only; no real text or scores.
 
 - BL-003 sample detail: `python -m unittest -v tests.test_evaluation_sample_detail` from root. Six synthetic cases verify UTF-8 evidence, missing data, cross-snapshot mismatch, invalid top-k, nonfinite scores, limits, and independent detail identity. No actual model output or original-text acquisition.
+
+- BL-003 legacy dataset copy inventory: `python -m unittest -v tests.test_evaluation_dataset_inventory` from root. Actual private temporary SQLite files, exact stored row counts, binary case distinction, fixed split/empty data, invalid schema/labels, sidecars, WorkPool, hardlinks, label bound and changed-copy guard; no production file access or real model.
