@@ -84,7 +84,6 @@ def build_evaluation_snapshot(*, run_id, model_type, checkpoint_sha256,
     if split not in ("train", "dev", "test") or unit not in ("fragment", "document"):
         raise ValueError("invalid split or unit")
     labels = _read_labels(label_list_bytes)
-    label_space = set(labels)
     model_identity = {
         "model_type": model_type,
         "checkpoint_sha256": _hash(checkpoint_sha256, "checkpoint_sha256"),
@@ -93,7 +92,14 @@ def build_evaluation_snapshot(*, run_id, model_type, checkpoint_sha256,
         "ordered_label_sha256": _digest_json(labels),
         "label_list_bytes_sha256": _digest_bytes(label_list_bytes),
     }
+    return _assemble_snapshot(run_id, model_identity, labels, split, unit, rows,
+                              training_counts, document_bounds)
+
+
+def _assemble_snapshot(run_id, model_identity, labels, split, unit, rows,
+                       training_counts, document_bounds):
     run_id = _identifier(run_id, "run_id")
+    label_space = set(labels)
     normalized = []
     seen = set()
     for row in rows:
@@ -148,3 +154,157 @@ def build_evaluation_snapshot(*, run_id, model_type, checkpoint_sha256,
         "report": report,
     }
     return {"snapshot_id": _digest_json(payload), **payload}
+
+
+SNAPSHOT_FIELDS = frozenset((
+    "schema_version", "snapshot_id", "run_id", "model_identity", "model_id",
+    "dataset_id", "provenance_status", "source_artifacts_verified",
+    "independent_test_verified", "document_id_coverage", "rows", "report",
+))
+MODEL_FIELDS = frozenset((
+    "model_type", "checkpoint_sha256", "tokenizer_sha256", "taxonomy_sha256",
+    "ordered_label_sha256", "label_list_bytes_sha256",
+))
+SPLITS = ("train", "dev", "test")
+
+
+def validate_evaluation_snapshot(snapshot):
+    """Recompute v1 declared snapshot evidence, not producer authenticity.
+
+    The original raw LabelList and external source bytes are not present.
+    Recomputed identity and report agreement only establish self-consistency;
+    a caller can create another valid declared snapshot with different data.
+    """
+    if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
+        raise ValueError("invalid snapshot fields")
+    if (type(snapshot["schema_version"]) is not int or snapshot["schema_version"] != 1
+            or snapshot["provenance_status"] != "CALLER_DECLARED"
+            or snapshot["source_artifacts_verified"] is not False
+            or snapshot["independent_test_verified"] is not False):
+        raise ValueError("unsupported snapshot provenance or schema")
+    rows = snapshot["rows"]
+    if not isinstance(rows, list) or len(rows) > MAX_ROWS:
+        raise ValueError("invalid snapshot rows")
+    identity = snapshot["model_identity"]
+    if (not isinstance(identity, dict) or set(identity) != MODEL_FIELDS
+            or identity["model_type"] not in MODEL_TYPES):
+        raise ValueError("invalid model identity")
+    for field in MODEL_FIELDS - {"model_type"}:
+        _hash(identity[field], field)
+    try:
+        report = snapshot["report"]
+        labels = report["model_labels"]
+        if not isinstance(labels, list) or not labels or len(labels) > MAX_LABEL_BYTES:
+            raise ValueError("invalid model labels")
+        if any(_label(label) != label for label in labels) or len(set(labels)) != len(labels):
+            raise ValueError("invalid model label order")
+        if sum(len(label.encode("utf-8")) + 1 for label in labels) > MAX_LABEL_BYTES + 1:
+            raise ValueError("label list exceeds limit")
+        if identity["ordered_label_sha256"] != _digest_json(labels):
+            raise ValueError("ordered label digest mismatch")
+        split, unit = report["split"], report["unit"]
+        if split not in SPLITS or unit not in ("fragment", "document"):
+            raise ValueError("invalid split or unit")
+        bounds = report["training_strata"]["document_bounds"]
+        per_label = report["per_label"]
+        if (not isinstance(per_label, list) or len(per_label) != len(labels)
+                or [row["label"] for row in per_label] != labels):
+            raise ValueError("invalid per-label evidence")
+        counts = {row["label"]: row["training_counts"] for row in per_label}
+        rebuilt = _assemble_snapshot(snapshot["run_id"], dict(identity), labels,
+                                     split, unit, rows, counts, bounds)
+        # Canonical bytes distinguish e.g. bool from int, and include every
+        # field. Recompute the report rather than trusting a claimed metric.
+        if _digest_json(snapshot) != _digest_json(rebuilt):
+            raise ValueError("snapshot evidence mismatch")
+    except (KeyError, TypeError, AttributeError, OverflowError, UnicodeError) as exc:
+        raise ValueError("invalid snapshot evidence") from exc
+    return rebuilt
+
+
+def diagnose_cross_split(snapshots):
+    """Compare up to three declared snapshots of one fixed model and unit.
+
+    Exact intersection counts use distinct supplied identifiers/digests, not
+    row counts or near-duplicate detection. Document IDs must be stable in a
+    shared namespace and input hashes must refer to the same representation.
+    No overlap is not proof of independence; missing evidence stays visible.
+    """
+    if not isinstance(snapshots, (list, tuple)) or not 1 <= len(snapshots) <= 3:
+        raise ValueError("provide one to three snapshots")
+    by_split = {}
+    first = None
+    for candidate in snapshots:
+        item = validate_evaluation_snapshot(candidate)
+        report = item["report"]
+        split = report["split"]
+        if split in by_split:
+            raise ValueError("duplicate split")
+        training_signature = _digest_json({
+            "bounds": report["training_strata"]["document_bounds"],
+            "counts": [row["training_counts"] for row in report["per_label"]],
+        })
+        signature = (item["model_id"], report["unit"], training_signature)
+        if first is None:
+            first = signature
+        elif signature != first:
+            raise ValueError("model, unit or training metadata mismatch")
+        by_split[split] = item
+
+    summaries = {}
+    values = {}
+    for split in SPLITS:
+        if split not in by_split:
+            continue
+        item = by_split[split]
+        report = item["report"]
+        rows = item["rows"]
+        values[split] = {
+            field: {row[field] for row in rows if row[field] is not None}
+            for field in ("sample_id", "document_id", "input_sha256")
+        }
+        summaries[split] = {
+            "snapshot_id": item["snapshot_id"], "dataset_id": item["dataset_id"],
+            "run_id": item["run_id"], "total_rows": report["total_rows"],
+            "evaluated_rows": report["evaluated_rows"],
+            "unlabeled_rows": report["unlabeled_rows"],
+            "out_of_space_rows": report["out_of_space_rows"],
+            "coverage": report["coverage"], "accuracy": report["accuracy"],
+            "macro": report["macro"], "weighted": report["weighted"],
+            "document_id_coverage": item["document_id_coverage"],
+            "distinct_document_ids": len(values[split]["document_id"]),
+        }
+
+    pairs = []
+    any_overlap = False
+    for index, left in enumerate(SPLITS):
+        if left not in values:
+            continue
+        for right in SPLITS[index + 1:]:
+            if right not in values:
+                continue
+            overlap = {field: len(values[left][field] & values[right][field])
+                       for field in values[left]}
+            any_overlap = any_overlap or any(overlap.values())
+            pairs.append({"left": left, "right": right,
+                          "shared_distinct_sample_ids": overlap["sample_id"],
+                          "shared_distinct_document_ids": overlap["document_id"],
+                          "shared_distinct_input_hashes": overlap["input_sha256"]})
+
+    missing = [split for split in SPLITS if split not in summaries]
+    incomplete = bool(missing) or any(
+        not item["total_rows"] or item["document_id_coverage"]["unknown_rows"]
+        for item in summaries.values())
+    status = ("EXACT_OVERLAP_DETECTED" if any_overlap else
+              "INCOMPLETE_EVIDENCE" if incomplete else
+              "NO_EXACT_OVERLAP_OBSERVED")
+    return {
+        "schema_version": 1, "model_id": first[0], "unit": first[1],
+        "status": status, "missing_splits": missing,
+        "document_evidence_incomplete": incomplete,
+        "splits": summaries, "pairs": pairs,
+        "provenance_status": "CALLER_DECLARED",
+        "source_artifacts_verified": False,
+        "independent_test_verified": False,
+        "near_duplicate_check_performed": False,
+    }
