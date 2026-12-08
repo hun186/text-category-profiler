@@ -247,3 +247,5 @@ python -c "import dash; print(dash.__version__)"
 ### BL-003 single-label metrics focused test
 
 From repository root: `python -m unittest -v tests.test_training_evaluation`. Pure in-memory, dependency-light fixtures cover confusion counts, aggregate denominators, excluded rows, no support, malformed inputs and JSON serialization. Existing full discovery includes the module. Does not execute a model, train, read production datasets, verify splits or certify BL-003 UI.
+
+- BL-003 document support strata: same `python -m unittest -v tests.test_training_evaluation` covers default/configurable boundaries, unknown vs zero, separate training counts, globally consistent confusion aggregates, unsupported groups and input validation. No real training counts or data provenance verified.

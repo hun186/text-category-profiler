@@ -4,6 +4,7 @@ Rows are caller-supplied (truth, prediction) labels for ONE split and unit.
 This computes descriptive metrics, not provenance or independent-test validity.
 """
 from collections import Counter
+from collections.abc import Mapping
 
 
 def _label(value):
@@ -124,3 +125,97 @@ def evaluate_single_label(model_labels, rows, *, split, unit):
         "per_label": per_label,
         "confusion": confusion,
     }
+
+
+DEFAULT_DOCUMENT_BOUNDS = (5, 10, 20, 50, 100)
+TRAINING_COUNT_FIELDS = ("documents", "fragments", "training_rows")
+
+
+def evaluate_training_strata(model_labels, rows, *, split, unit,
+                             training_counts, document_bounds=DEFAULT_DOCUMENT_BOUNDS):
+    """Add descriptive training-document support strata to single-label metrics.
+
+    Counts are explicit caller-supplied evidence, not inferred from eval rows.
+    Missing labels or null fields mean unknown, not zero. Only documents
+    determine the strata; fragments and actual training rows are independent
+    fields (e.g. repeated samples may increase training_rows).
+    """
+    if not isinstance(document_bounds, (tuple, list)) or not 1 <= len(document_bounds) <= 32:
+        raise ValueError("document_bounds must contain 1 to 32 positive integers")
+    bounds = tuple(document_bounds)
+    if any(type(value) is not int or value <= 0 for value in bounds):
+        raise ValueError("document bounds must be positive integers")
+    if any(left >= right for left, right in zip(bounds, bounds[1:])):
+        raise ValueError("document bounds must be strictly increasing")
+    if not isinstance(training_counts, Mapping):
+        raise ValueError("training_counts must be a mapping")
+    # Validate model labels and metadata before consuming evaluation rows.
+    if (not isinstance(model_labels, (list, tuple)) or not model_labels
+            or any(not _label(label) for label in model_labels)
+            or len(set(model_labels)) != len(model_labels)):
+        raise ValueError("model_labels must be unique ordered exact labels")
+    if any(label not in model_labels for label in training_counts):
+        raise ValueError("training count label outside model label space")
+    counts = {}
+    for label in model_labels:
+        values = training_counts.get(label, {})
+        if not isinstance(values, Mapping) or any(
+                field not in TRAINING_COUNT_FIELDS for field in values):
+            raise ValueError("invalid training count fields")
+        known = {field: values.get(field) for field in TRAINING_COUNT_FIELDS}
+        if any(value is not None and (type(value) is not int or value < 0)
+               for value in known.values()):
+            raise ValueError("training counts must be nonnegative integers or null")
+        counts[label] = known
+
+    report = evaluate_single_label(model_labels, rows, split=split, unit=unit)
+    # Stable, mutually exclusive ranges; unknown and zero are separate.
+    ranges = [("unknown", None, None), ("zero", 0, 0)]
+    lower = 1
+    for upper in bounds:
+        ranges.append((f"{lower}-{upper}", lower, upper))
+        lower = upper + 1
+    ranges.append((f"{lower}+", lower, None))
+    grouped = {key: [] for key, _, _ in ranges}
+    for label_row in report["per_label"]:
+        label_counts = counts[label_row["label"]]
+        documents = label_counts["documents"]
+        if documents is None:
+            key = "unknown"
+        elif documents == 0:
+            key = "zero"
+        else:
+            key = next(key for key, low, high in ranges[2:]
+                       if documents >= low and (high is None or documents <= high))
+        label_row["training_counts"] = label_counts
+        label_row["training_document_stratum"] = key
+        grouped[key].append(label_row)
+
+    strata = []
+    for key, low, high in ranges:
+        group = grouped[key]
+        strata.append({
+            "key": key, "min_documents": low, "max_documents": high,
+            "labels": [row["label"] for row in group],
+            "label_count": len(group),
+            "supported_labels": sum(row["support"] > 0 for row in group),
+            "support": sum(row["support"] for row in group),
+            "tp": sum(row["tp"] for row in group),
+            "fp": sum(row["fp"] for row in group),
+            "fn": sum(row["fn"] for row in group),
+            "macro": {metric: _aggregate(group, metric)
+                      for metric in ("precision", "recall", "f1")},
+            "weighted": {metric: _aggregate(group, metric, weighted=True)
+                         for metric in ("precision", "recall", "f1")},
+        })
+    report["training_strata"] = {
+        "schema_version": 1,
+        "basis": "caller_supplied_training_documents",
+        "document_bounds": list(bounds),
+        "strata": strata,
+        "unknown_document_labels": len(grouped["unknown"]),
+        "known_document_labels": len(model_labels) - len(grouped["unknown"]),
+        # Fragment correlations, sampling and run provenance are not established.
+        "confidence_intervals": None,
+    }
+    return report
