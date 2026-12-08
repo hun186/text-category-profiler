@@ -251,3 +251,5 @@ From repository root: `python -m unittest -v tests.test_training_evaluation`. Pu
 - BL-003 document support strata: same `python -m unittest -v tests.test_training_evaluation` covers default/configurable boundaries, unknown vs zero, separate training counts, globally consistent confusion aggregates, unsupported groups and input validation. No real training counts or data provenance verified.
 
 - BL-003 snapshot identity: `python -m unittest -v tests.test_evaluation_snapshot` from root. In-memory fixtures only; deterministic ordering, separate dataset/model/snapshot IDs, raw vs ordered LabelList identity, malformed/duplicate inputs and row-limit rejection. Does not verify real checkpoint, tokenizer, taxonomy, input text, source independence or run execution.
+
+- BL-003 cross-split diagnostics: same `python -m unittest -v tests.test_evaluation_snapshot` additionally covers regenerated digest with forged metrics, three independent intersection dimensions, distinct counts, no-overlap not independence, missing/empty/document gaps, incompatible model/unit/training metadata and duplicate splits.
