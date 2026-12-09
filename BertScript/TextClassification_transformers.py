@@ -13,6 +13,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 # but incompatible Windows TensorFlow DLL can break "from transformers import BertModel".
 import os
 from BertScript.classifier_stage import configure_pytorch_transformers_backend
+from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
 
 configure_pytorch_transformers_backend()
 
@@ -60,13 +61,14 @@ from text_category_profiler.pipeline.TextClassfier_utils import getTopicLabelLis
 class classifierJob:
     def __init__(self,testSet,finetuned_checkpoint,
                  device=0,batch_size=8,return_all_scores=False,
-                 max_length=180):
+                 max_length=180, sample_start=None):
         self.testSet = testSet
         self.finetuned_checkpoint = finetuned_checkpoint
         self.device = device
         self.batch_size = batch_size
         self.return_all_scores = return_all_scores
         self.max_length = max_length
+        self.sample_start = sample_start
     def show(self):
         print(f"The length of testSet is {len(self.testSet)}")
     def proc(self):
@@ -78,7 +80,10 @@ class classifierJob:
                               batch_size=self.batch_size,
                               return_all_scores=self.return_all_scores
                               )
-        return classifier(self.testSet)
+        predictions = classifier(self.testSet)
+        if self.sample_start is None:
+            return predictions
+        return indexed_prediction_batch(self.sample_start, len(self.testSet), predictions)
     
 def LoadSamples(
         sql3File,label2id={},istest = False,nSampleUPD = math.inf,
@@ -327,20 +332,30 @@ def PredictSamples(ActiveHTCZeroshot=False):
     testSet = LoadSamples(sql3File,istest=True)    
     print(f"Use {nProcess} threads to predict.")
     return_all_scores = ActiveHTCZeroshot
-    DTBJobs = [classifierJob(
-        testSet=testSetCK,
-        finetuned_checkpoint=finetuned_checkpoint,
-        device = device,
-        batch_size = batch_size,
-        return_all_scores=return_all_scores,
-        max_length=args.MaxSeqLength
-        ) for testSetCK in SplitList(testSet, nChunks=nProcess)]
-    #如果開啓平行化執行classifierJob，但未關閉ShuffleJobs，
-    #輸出切片分類結果會因不明原因順序錯亂。
+    DTBJobs = []
+    expected_spans = []
+    sample_start = 0
+    for testSetCK in SplitList(testSet, nChunks=nProcess):
+        if not testSetCK:
+            continue
+        expected_spans.append((sample_start, len(testSetCK)))
+        DTBJobs.append(classifierJob(
+            testSet=testSetCK,
+            finetuned_checkpoint=finetuned_checkpoint,
+            device=device,
+            batch_size=batch_size,
+            return_all_scores=return_all_scores,
+            max_length=args.MaxSeqLength,
+            sample_start=sample_start,
+        ))
+        sample_start += len(testSetCK)
+    if sample_start != len(testSet):
+        raise ValueError("PREDICTION_INPUT_SPAN_MISMATCH")
+    # Keep legacy output order, but do not rely on scheduler return order.
     MPresult = multicoreJob(
         DTBJobs, nProcess=nProcess,
         ShuffleJobs=False).run()
-    test_result = flattenList(MPresult)
+    test_result = restore_prediction_order(expected_spans, MPresult)
     
     '''
     for nProcess in range(1,6):
