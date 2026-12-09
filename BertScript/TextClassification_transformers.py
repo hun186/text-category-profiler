@@ -14,6 +14,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 import os
 from BertScript.classifier_stage import configure_pytorch_transformers_backend
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
+from BertScript.prediction_evidence import publish_prediction_evidence
 
 configure_pytorch_transformers_backend()
 
@@ -287,7 +288,7 @@ def trainModel():
     print("Finished Training Model.")
     print("="*50)
 
-def PredictSamples(ActiveHTCZeroshot=False):
+def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
     print(f"Start to predicting samples, the outputDir is {outputDir}")
     inspection = inspect_pytorch_output_candidate(outputDir)
     if not inspection.usable:
@@ -407,6 +408,13 @@ def PredictSamples(ActiveHTCZeroshot=False):
     if ActiveHTCZeroshot == True:
         pred_output.write(f"{len(test_result)}片測試集中，共有{nHTCZS}片推論結果之類別最高機率小於{HTCZeroShotProbUPD}")
     pred_output.close()
+    if capture_prediction_evidence:
+        evidence_path = publish_prediction_evidence(
+            os.path.join(datasetDir, "logs"), inputs=testSet, predictions=test_result,
+            ranked=ActiveHTCZeroshot, result_path=os.path.join(datasetDir, testResultFN),
+            max_length=args.MaxSeqLength,
+        )
+        print(f"Prediction evidence: {evidence_path.name}")
             
 if __name__=='__main__':
     setproctitle.setproctitle(f'TxCL_Transformer')
@@ -441,4 +449,5 @@ if __name__=='__main__':
     if args.train == True:
         trainModel()
     if args.test == True:
-        PredictSamples(ActiveHTCZeroshot=args.ActiveHTCZeroshot)
+        PredictSamples(ActiveHTCZeroshot=args.ActiveHTCZeroshot,
+                       capture_prediction_evidence=args.CapturePredictionEvidence)
