@@ -49,6 +49,8 @@ def render_pytorch_command(args, dataset_dir, output_dir, classifier_path):
                 f" -MaxSeqLen {args.MaxSeqLength} -SaveOptimizer {args.SaveOptimizer} ")
     if getattr(args, "CapturePredictionEvidence", False):
         command += "--CapturePredictionEvidence "
+    if getattr(args, "CaptureTrainingEvidence", False):
+        command += "--CaptureTrainingEvidence "
     run_log = os.path.join(dataset_dir, "logs", "RunClassfier.log")
     command += f'> "{run_log}" 2>&1'
     if args.train is True:
