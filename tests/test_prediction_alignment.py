@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from unittest.mock import Mock
 
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
 from BertScript.prediction_evidence import publish_prediction_evidence
+from BertScript.prediction_source import load_prediction_source
 from text_category_profiler.core.collection_utils import SplitList
 
 
@@ -42,6 +44,10 @@ class PredictionAlignmentTests(unittest.TestCase):
                 indexed_prediction_batch(0, 1, result)
 
     def _production(self, root, *, missing=False, ranked=False, capture=False):
+        if capture:
+            with sqlite3.connect(root / "test.sql3") as db:
+                db.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
+                db.executemany("INSERT INTO sampleSrc VALUES (?, ?)", [(x, x) for x in ("A", "B", "C")])
         source = Path("BertScript/TextClassification_transformers.py")
         parsed = ast.parse(source.read_text(encoding="utf-8"))
         nodes = [node for node in parsed.body if
@@ -77,6 +83,7 @@ class PredictionAlignmentTests(unittest.TestCase):
             indexed_prediction_batch=indexed_prediction_batch,
             restore_prediction_order=restore_prediction_order,
             publish_prediction_evidence=publish_prediction_evidence,
+            load_prediction_source=load_prediction_source,
         )
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), env)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -103,6 +110,8 @@ class PredictionAlignmentTests(unittest.TestCase):
                 rows = [json.loads(line) for line in files[0].read_text().splitlines()]
                 self.assertEqual([row["prediction"] for row in rows[1:-1]], ["A", "B", "C"])
                 self.assertEqual(rows[-1]["row_count"], 3)
+                self.assertEqual(rows[0]["schema_version"], 2)
+                self.assertEqual([row["sqlite_rowid"] for row in rows[1:-1]], [1, 2, 3])
                 self.assertEqual(rows[0]["ranked_pipeline_output"], ranked)
 
     def test_actual_entrypoint_missing_batch_preserves_existing_results(self):

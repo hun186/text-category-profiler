@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from BertScript.prediction_source import source_line
+
 
 MAX_TOP_K = 50
 
@@ -45,7 +47,7 @@ def _record(position, text, result, ranked):
 
 
 def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
-                                result_path, max_length):
+                                result_path, max_length, source_rows=None, source_dataset_sha256=None):
     """Write a unique complete JSONL after TSV success, never raw input text.
 
     Loaded positions are not DB identities. Within-call order is assumed.
@@ -60,6 +62,16 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
         raise ValueError("legacy result unavailable")
     if type(ranked) is not bool or type(max_length) is not int or max_length <= 0:
         raise ValueError("invalid capture configuration")
+    version = 2 if source_rows is not None else 1
+    if (source_rows is None) != (source_dataset_sha256 is None):
+        raise ValueError("incomplete source evidence")
+    if version == 2 and (not isinstance(source_dataset_sha256, str)
+                         or len(source_dataset_sha256) != 64
+                         or any(ch not in "0123456789abcdef" for ch in source_dataset_sha256)):
+        raise ValueError("invalid source dataset digest")
+    source_iter = iter(source_rows) if version == 2 else None
+    source_hash = hashlib.sha256()
+    prior_rowid = None
     run_id = uuid.uuid4().hex
     final = root / ("prediction-evidence-" + run_id + ".jsonl")
     temp = None
@@ -70,20 +82,37 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
         with tempfile.NamedTemporaryFile(mode="wb", dir=root, prefix=".prediction-evidence-",
                                          suffix=".tmp", delete=False) as stream:
             temp = Path(stream.name)
-            stream.write(_line({
-                "type": "header", "schema_version": 1, "run_id": run_id,
+            header = {
+                "type": "header", "schema_version": version, "run_id": run_id,
                 "position_scope": "LOADED_INPUT_ORDER",
                 "input_digest_kind": "UTF8_PRE_TOKENIZATION",
                 "max_length": max_length, "ranked_pipeline_output": ranked,
                 "source_artifacts_verified": False, "row_identity_verified": False,
                 "within_pipeline_order_assumed": True, "calibration_verified": False,
-            }))
+            }
+            if version == 2:
+                header["source_dataset_sha256"] = source_dataset_sha256
+                header["source_scope"] = "SQLITE_LOGICAL_LOAD_SNAPSHOT"
+            header_bytes = _line(header)
+            stream.write(header_bytes)
             with result_path.open("rb") as tsv:
                 for pos, (text, pred, line) in enumerate(zip_longest(
                         inputs, predictions, tsv, fillvalue=sentinel)):
                     if text is sentinel or pred is sentinel or line is sentinel:
                         raise ValueError("prediction evidence row count mismatch")
                     row = _record(pos, text, pred, ranked)
+                    if version == 2:
+                        origin = next(source_iter, sentinel)
+                        if origin is sentinel or not isinstance(origin, (tuple, list)) or len(origin) != 3:
+                            raise ValueError("source evidence count or shape mismatch")
+                        rowid, truth, input_digest = origin
+                        if (type(rowid) is not int or (prior_rowid is not None and rowid <= prior_rowid)
+                                or input_digest != row["input_sha256"]):
+                            raise ValueError("source row order or input digest mismatch")
+                        prior_rowid = rowid
+                        source_hash.update(source_line(rowid, truth, input_digest))
+                        row["sqlite_rowid"] = rowid
+                        row["stored_truth"] = truth
                     expected = row["prediction"].encode("utf-8")
                     if line not in (expected + b"\n", expected + b"\r\n"):
                         raise ValueError("prediction evidence TSV label mismatch")
@@ -92,9 +121,15 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                     rows_hash.update(encoded)
                     stream.write(encoded)
                     count += 1
-            stream.write(_line({"type": "complete", "run_id": run_id,
-                                "row_count": count, "rows_sha256": rows_hash.hexdigest(),
-                                "legacy_tsv_sha256": tsv_hash.hexdigest()}))
+            footer = {"type": "complete", "run_id": run_id,
+                      "row_count": count, "rows_sha256": rows_hash.hexdigest(),
+                      "legacy_tsv_sha256": tsv_hash.hexdigest()}
+            if version == 2:
+                if (next(source_iter, sentinel) is not sentinel
+                        or source_hash.hexdigest() != source_dataset_sha256):
+                    raise ValueError("source dataset digest or count mismatch")
+                footer["header_sha256"] = hashlib.sha256(header_bytes).hexdigest()
+            stream.write(_line(footer))
             stream.flush()
             os.fsync(stream.fileno())
         if final.exists():

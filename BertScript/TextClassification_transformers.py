@@ -15,6 +15,7 @@ import os
 from BertScript.classifier_stage import configure_pytorch_transformers_backend
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
 from BertScript.prediction_evidence import publish_prediction_evidence
+from BertScript.prediction_source import load_prediction_source
 
 configure_pytorch_transformers_backend()
 
@@ -330,7 +331,11 @@ def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
     
     testSet = []
     sql3File = os.path.join(datasetDir,"test.sql3")
-    testSet = LoadSamples(sql3File,istest=True)    
+    source_rows = source_dataset_sha256 = None
+    if capture_prediction_evidence:
+        testSet, source_rows, source_dataset_sha256 = load_prediction_source(sql3File)
+    else:
+        testSet = LoadSamples(sql3File,istest=True)
     print(f"Use {nProcess} threads to predict.")
     return_all_scores = ActiveHTCZeroshot
     DTBJobs = []
@@ -412,7 +417,8 @@ def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
         evidence_path = publish_prediction_evidence(
             os.path.join(datasetDir, "logs"), inputs=testSet, predictions=test_result,
             ranked=ActiveHTCZeroshot, result_path=os.path.join(datasetDir, testResultFN),
-            max_length=args.MaxSeqLength,
+            max_length=args.MaxSeqLength, source_rows=source_rows,
+            source_dataset_sha256=source_dataset_sha256,
         )
         print(f"Prediction evidence: {evidence_path.name}")
             
