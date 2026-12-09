@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock
 
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
+from BertScript.prediction_evidence import publish_prediction_evidence
 from text_category_profiler.core.collection_utils import SplitList
 
 
@@ -40,7 +41,7 @@ class PredictionAlignmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 indexed_prediction_batch(0, 1, result)
 
-    def _production(self, root, *, missing=False, ranked=False):
+    def _production(self, root, *, missing=False, ranked=False, capture=False):
         source = Path("BertScript/TextClassification_transformers.py")
         parsed = ast.parse(source.read_text(encoding="utf-8"))
         nodes = [node for node in parsed.body if
@@ -75,10 +76,11 @@ class PredictionAlignmentTests(unittest.TestCase):
             SplitList=SplitList, multicoreJob=ReorderingScheduler, pipeline=pipeline,
             indexed_prediction_batch=indexed_prediction_batch,
             restore_prediction_order=restore_prediction_order,
+            publish_prediction_evidence=publish_prediction_evidence,
         )
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), env)
         with contextlib.redirect_stdout(io.StringIO()):
-            env["PredictSamples"](ActiveHTCZeroshot=ranked)
+            env["PredictSamples"](ActiveHTCZeroshot=ranked, capture_prediction_evidence=capture)
 
     def test_actual_prediction_entrypoint_restores_order_and_legacy_format(self):
         for ranked in (False, True):
@@ -88,6 +90,20 @@ class PredictionAlignmentTests(unittest.TestCase):
                 self._production(root, ranked=ranked)
                 self.assertEqual((root / "test_results.tsv").read_text(encoding="utf-8"),
                                  "A\nB\nC\n")
+                self.assertFalse(list((root / "logs").glob("prediction-evidence-*.jsonl")))
+
+    def test_actual_entrypoint_opt_in_publishes_aligned_evidence(self):
+        for ranked in (False, True):
+            with self.subTest(ranked=ranked), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "logs").mkdir()
+                self._production(root, ranked=ranked, capture=True)
+                files = list((root / "logs").glob("prediction-evidence-*.jsonl"))
+                self.assertEqual(len(files), 1)
+                rows = [json.loads(line) for line in files[0].read_text().splitlines()]
+                self.assertEqual([row["prediction"] for row in rows[1:-1]], ["A", "B", "C"])
+                self.assertEqual(rows[-1]["row_count"], 3)
+                self.assertEqual(rows[0]["ranked_pipeline_output"], ranked)
 
     def test_actual_entrypoint_missing_batch_preserves_existing_results(self):
         with tempfile.TemporaryDirectory() as tmp:

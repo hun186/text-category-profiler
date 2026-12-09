@@ -47,6 +47,8 @@ def render_pytorch_command(args, dataset_dir, output_dir, classifier_path):
     command += (f" -mdlDir {output_dir} -BertDataDir {dataset_dir}"
                 f" -mdlType {args.ModelType} -ZeroShot {args.ActiveHTCZeroshot}"
                 f" -MaxSeqLen {args.MaxSeqLength} -SaveOptimizer {args.SaveOptimizer} ")
+    if getattr(args, "CapturePredictionEvidence", False):
+        command += "--CapturePredictionEvidence "
     run_log = os.path.join(dataset_dir, "logs", "RunClassfier.log")
     command += f'> "{run_log}" 2>&1'
     if args.train is True:

@@ -378,6 +378,9 @@ def ClassfierOptionParser(argv=None):
               "Default is False; use --SaveOptimizer true to keep it."),
         type=str2bool, default=False)
     parser.add_argument(
+        "--CapturePredictionEvidence", action="store_true",
+        help="Opt in to prediction positions, input hashes and pipeline scores (no raw text).")
+    parser.add_argument(
         "-TextSum", "--TextSummarization", help="For article with score over 1000, output cutted texts to Generative Summary, default is False",
         type=str2bool, default=False)
 
