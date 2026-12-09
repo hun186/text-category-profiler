@@ -1,0 +1,124 @@
+"""Conditional evaluation of a v1 evidence pair against an offline test DB.
+
+Every reconstructed rowid-ordered input digest must match. The true labels
+are from the supplied copy, not a producer-bound truth manifest. This
+strengthens positional diagnostics without claiming durable row identity,
+checkpoint identity, verified ground truth or independent test status.
+"""
+from contextlib import closing
+import hashlib
+from pathlib import Path
+import sqlite3
+
+from BertScript.evaluation_dataset_inventory import _copy_state, _readonly_uri
+from BertScript.evaluation_legacy_results import _regular_copy_state
+from BertScript.evaluation_snapshot import MAX_LABEL_BYTES, _read_labels, _label, _digest_json
+from BertScript.prediction_evidence_reader import _inspect_copy
+from BertScript.training_evaluation import evaluate_training_strata
+
+MAX_ROWS = 100_000
+MAX_TEXT_BYTES = 256 * 1024
+MAX_LABEL_SQL_BYTES = 4096
+
+
+def evaluate_content_matched_copy(directory, evidence_path):
+    """Return descriptive metrics only after complete input and TSV checks.
+
+    Explicitly selected authorized, independent quiescent copies required.
+    Fixed test.sql3, test_results.tsv and TopicAnalysis_LabelList.txt names.
+    Exact UTF-8 hashes compare pre-tokenization texts, not token IDs.
+    Repeated text with conflicting supplied truth fails closed.
+    """
+    root = Path(directory)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("offline directory required")
+    database = root / "test.sql3"
+    label_path = root / "TopicAnalysis_LabelList.txt"
+    pairs = []
+    seen_truth = {}
+    binding_hash = hashlib.sha256()
+    try:
+        before_db = _copy_state(database)
+        before_labels = _regular_copy_state(label_path)
+        with label_path.open("rb") as stream:
+            raw_labels = stream.read(MAX_LABEL_BYTES + 1)
+        labels = _read_labels(raw_labels)
+        space = set(labels)
+        with closing(sqlite3.connect(_readonly_uri(database), uri=True, timeout=1)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sampleSrc'"
+            ).fetchone()
+            columns = {row[1] for row in db.execute('PRAGMA table_info("sampleSrc")')}
+            if table is None or not {"OutLabel", "text"} <= columns:
+                raise ValueError("missing legacy sampleSrc columns")
+            if {name.casefold() for name in columns} & {"rowid", "_rowid_", "oid"}:
+                raise ValueError("shadowed SQLite rowid is unsupported")
+            total = db.execute("SELECT COUNT(*) FROM sampleSrc").fetchone()[0]
+            if total > MAX_ROWS:
+                raise ValueError("content-matched evaluation row limit exceeded")
+            invalid = db.execute(
+                """SELECT 1 FROM sampleSrc
+                   WHERE typeof(OutLabel) != 'text' OR typeof(text) != 'text'
+                      OR length(CAST(OutLabel AS BLOB)) > ?
+                      OR length(CAST(text AS BLOB)) > ? LIMIT 1""",
+                (MAX_LABEL_SQL_BYTES, MAX_TEXT_BYTES)
+            ).fetchone()
+            if invalid is not None:
+                raise ValueError("invalid stored text or label type/length")
+            source = db.execute("SELECT rowid, OutLabel, text FROM sampleSrc ORDER BY rowid")
+
+            def visit(row):
+                stored = source.fetchone()
+                if stored is None:
+                    raise ValueError("database/evidence count mismatch")
+                rowid, truth, text = stored
+                truth = _label(truth)
+                encoded = text.encode("utf-8")
+                if len(encoded) > MAX_TEXT_BYTES:
+                    raise ValueError("UTF-8 text exceeds limit")
+                digest = hashlib.sha256(encoded).hexdigest()
+                if digest != row["input_sha256"]:
+                    raise ValueError("input digest mismatch at position " + str(row["position"]))
+                if digest in seen_truth and seen_truth[digest] != truth:
+                    raise ValueError("conflicting truth for identical input text")
+                seen_truth[digest] = truth
+                if any(candidate["label"] not in space
+                       for candidate in row["scores"]["candidates"]):
+                    raise ValueError("score label outside supplied LabelList")
+                pairs.append((truth, row["prediction"]))
+                binding_hash.update((_digest_json([rowid, digest, truth, row["prediction"]])
+                                     + "\n").encode("ascii"))
+
+            result = _inspect_copy(evidence_path, root / "test_results.tsv",
+                                   offset=0, limit=1, visit=visit)
+            if source.fetchone() is not None or len(pairs) != total:
+                raise ValueError("database/evidence count mismatch")
+        if before_db != _copy_state(database) or before_labels != _regular_copy_state(label_path):
+            raise ValueError("offline database or LabelList changed during evaluation")
+    except (OSError, sqlite3.Error, UnicodeError, RuntimeError) as exc:
+        raise ValueError("offline content-matched copy unreadable") from exc
+    report = evaluate_training_strata(labels, pairs, split="test", unit="fragment",
+                                      training_counts={})
+    return {
+        "schema_version": 1,
+        "scope": "V1_CONTENT_MATCHED_COPY_DIAGNOSTIC",
+        "run_id": result["run_id"],
+        "alignment": "ROWID_ASCENDING_ALL_INPUT_DIGESTS_MATCH",
+        "all_input_digests_match": True,
+        "row_count": total,
+        "duplicate_input_rows": total - len(seen_truth),
+        "rows_sha256": result["rows_sha256"],
+        "legacy_tsv_sha256": result["legacy_tsv_sha256"],
+        "label_list_bytes_sha256": hashlib.sha256(raw_labels).hexdigest(),
+        "copy_binding_sha256": binding_hash.hexdigest(),
+        "row_identity_verified": False,
+        "truth_provenance_verified": False,
+        "model_identity_verified": False,
+        "source_artifacts_verified": False,
+        "independent_test_verified": False,
+        "header_digest_bound": False,
+        "snapshot_id": None,
+        "report": report,
+    }

@@ -109,6 +109,15 @@ def inspect_prediction_evidence_copy(evidence_path, result_path, *, offset=0, li
     reader rejects observed file changes and noncompleted names. It never
     opens a database, mutates files or authorizes access to production data.
     """
+    return _inspect_copy(evidence_path, result_path, offset=offset, limit=limit)
+
+
+def _inspect_copy(evidence_path, result_path, *, offset, limit, visit=None):
+    """Internal streaming consumer. Visitor state is provisional until return.
+
+    Only use visitors that accumulate private in-memory diagnostics; do not
+    publish side effects before the entire artifact pair passes verification.
+    """
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= MAX_PAGE:
         raise ValueError("invalid evidence page")
     evidence, result = Path(evidence_path), Path(result_path)
@@ -138,6 +147,8 @@ def inspect_prediction_evidence_copy(evidence_path, result_path, *, offset=0, li
                     raise ValueError("legacy TSV label or count mismatch")
                 rows_hash.update(raw)
                 tsv_hash.update(line)
+                if visit is not None:
+                    visit(value)
                 if offset <= count < offset + limit:
                     page.append(value)
                 count += 1
