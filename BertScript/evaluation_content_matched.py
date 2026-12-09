@@ -95,6 +95,9 @@ def evaluate_content_matched_copy(directory, evidence_path):
 
             result = _inspect_copy(evidence_path, root / "test_results.tsv",
                                    offset=0, limit=1, visit=visit)
+            if result["schema_version"] == 3 and (
+                    result["header"]["model_manifest"]["ordered_labels_sha256"] != _digest_json(labels)):
+                raise ValueError("captured model LabelList order mismatch")
             if source.fetchone() is not None or len(pairs) != total:
                 raise ValueError("database/evidence count mismatch")
         if before_db != _copy_state(database) or before_labels != _regular_copy_state(label_path):
@@ -105,7 +108,7 @@ def evaluate_content_matched_copy(directory, evidence_path):
                                       training_counts={})
     return {
         "schema_version": 1,
-        "scope": "V1_CONTENT_MATCHED_COPY_DIAGNOSTIC" if result["schema_version"] == 1 else "V2_CONTENT_MATCHED_COPY_DIAGNOSTIC",
+        "scope": "V{}_CONTENT_MATCHED_COPY_DIAGNOSTIC".format(result["schema_version"]),
         "run_id": result["run_id"],
         "alignment": "ROWID_ASCENDING_ALL_INPUT_DIGESTS_MATCH",
         "all_input_digests_match": True,
@@ -121,7 +124,8 @@ def evaluate_content_matched_copy(directory, evidence_path):
         "source_artifacts_verified": False,
         "independent_test_verified": False,
         "header_digest_bound": result["header_digest_bound"],
-        "captured_source_rows_match": result["schema_version"] == 2,
+        "captured_source_rows_match": result["schema_version"] >= 2,
+        "captured_model_label_order_matches": result["schema_version"] == 3,
         "snapshot_id": None,
         "report": report,
     }

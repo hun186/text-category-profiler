@@ -13,6 +13,7 @@ from unittest.mock import Mock
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
 from BertScript.prediction_evidence import publish_prediction_evidence
 from BertScript.prediction_source import load_prediction_source
+from BertScript.prediction_model_identity import capture_model_manifest
 from text_category_profiler.core.collection_utils import SplitList
 
 
@@ -45,6 +46,13 @@ class PredictionAlignmentTests(unittest.TestCase):
 
     def _production(self, root, *, missing=False, ranked=False, capture=False):
         if capture:
+            checkpoint = root / "checkpoint-1"
+            checkpoint.mkdir()
+            (checkpoint / "model.safetensors").write_bytes(b"fixture weights")
+            (checkpoint / "tokenizer.json").write_bytes(b"fixture tokenizer")
+            (checkpoint / "config.json").write_text(json.dumps(
+                {"id2label": {"0": "A", "1": "B", "2": "C"}}), encoding="utf-8")
+            (root / "TopicAnalysis_LabelList.txt").write_bytes(b"A\nB\nC\n")
             with sqlite3.connect(root / "test.sql3") as db:
                 db.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
                 db.executemany("INSERT INTO sampleSrc VALUES (?, ?)", [(x, x) for x in ("A", "B", "C")])
@@ -74,7 +82,7 @@ class PredictionAlignmentTests(unittest.TestCase):
 
         env = dict(
             os=os, json=json, platform=SimpleNamespace(system=lambda: "Linux"),
-            outputDir=str(root), datasetDir=str(root), args=SimpleNamespace(MaxSeqLength=256),
+            outputDir=str(root), datasetDir=str(root), args=SimpleNamespace(MaxSeqLength=256, ModelType="PytorchMMBERT"),
             inspect_pytorch_output_candidate=lambda path: SimpleNamespace(
                 usable=True, checkpoint="checkpoint-1", model_file="model.safetensors"),
             torch=SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)),
@@ -84,6 +92,7 @@ class PredictionAlignmentTests(unittest.TestCase):
             restore_prediction_order=restore_prediction_order,
             publish_prediction_evidence=publish_prediction_evidence,
             load_prediction_source=load_prediction_source,
+            capture_model_manifest=capture_model_manifest,
         )
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), env)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -110,7 +119,8 @@ class PredictionAlignmentTests(unittest.TestCase):
                 rows = [json.loads(line) for line in files[0].read_text().splitlines()]
                 self.assertEqual([row["prediction"] for row in rows[1:-1]], ["A", "B", "C"])
                 self.assertEqual(rows[-1]["row_count"], 3)
-                self.assertEqual(rows[0]["schema_version"], 2)
+                self.assertEqual(rows[0]["schema_version"], 3)
+                self.assertEqual(rows[0]["model_manifest"]["checkpoint"], "checkpoint-1")
                 self.assertEqual([row["sqlite_rowid"] for row in rows[1:-1]], [1, 2, 3])
                 self.assertEqual(rows[0]["ranked_pipeline_output"], ranked)
 

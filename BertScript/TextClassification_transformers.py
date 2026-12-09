@@ -16,6 +16,7 @@ from BertScript.classifier_stage import configure_pytorch_transformers_backend
 from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
 from BertScript.prediction_evidence import publish_prediction_evidence
 from BertScript.prediction_source import load_prediction_source
+from BertScript.prediction_model_identity import capture_model_manifest
 
 configure_pytorch_transformers_backend()
 
@@ -331,9 +332,12 @@ def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
     
     testSet = []
     sql3File = os.path.join(datasetDir,"test.sql3")
-    source_rows = source_dataset_sha256 = None
+    source_rows = source_dataset_sha256 = model_manifest = None
     if capture_prediction_evidence:
         testSet, source_rows, source_dataset_sha256 = load_prediction_source(sql3File)
+        model_manifest = capture_model_manifest(
+            finetuned_checkpoint, model_type=args.ModelType,
+            label_path=os.path.join(outputDir, "TopicAnalysis_LabelList.txt"))
     else:
         testSet = LoadSamples(sql3File,istest=True)
     print(f"Use {nProcess} threads to predict.")
@@ -362,6 +366,12 @@ def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
         DTBJobs, nProcess=nProcess,
         ShuffleJobs=False).run()
     test_result = restore_prediction_order(expected_spans, MPresult)
+    if capture_prediction_evidence:
+        after = capture_model_manifest(
+            finetuned_checkpoint, model_type=args.ModelType,
+            label_path=os.path.join(outputDir, "TopicAnalysis_LabelList.txt"))
+        if after != model_manifest:
+            raise ValueError("PREDICTION_MODEL_MANIFEST_CHANGED")
     
     '''
     for nProcess in range(1,6):
@@ -418,7 +428,7 @@ def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
             os.path.join(datasetDir, "logs"), inputs=testSet, predictions=test_result,
             ranked=ActiveHTCZeroshot, result_path=os.path.join(datasetDir, testResultFN),
             max_length=args.MaxSeqLength, source_rows=source_rows,
-            source_dataset_sha256=source_dataset_sha256,
+            source_dataset_sha256=source_dataset_sha256, model_manifest=model_manifest,
         )
         print(f"Prediction evidence: {evidence_path.name}")
             
