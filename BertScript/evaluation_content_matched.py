@@ -75,6 +75,8 @@ def evaluate_content_matched_copy(directory, evidence_path):
                     raise ValueError("database/evidence count mismatch")
                 rowid, truth, text = stored
                 truth = _label(truth)
+                if "sqlite_rowid" in row and (row["sqlite_rowid"] != rowid or row["stored_truth"] != truth):
+                    raise ValueError("captured source row or truth mismatch")
                 encoded = text.encode("utf-8")
                 if len(encoded) > MAX_TEXT_BYTES:
                     raise ValueError("UTF-8 text exceeds limit")
@@ -103,7 +105,7 @@ def evaluate_content_matched_copy(directory, evidence_path):
                                       training_counts={})
     return {
         "schema_version": 1,
-        "scope": "V1_CONTENT_MATCHED_COPY_DIAGNOSTIC",
+        "scope": "V1_CONTENT_MATCHED_COPY_DIAGNOSTIC" if result["schema_version"] == 1 else "V2_CONTENT_MATCHED_COPY_DIAGNOSTIC",
         "run_id": result["run_id"],
         "alignment": "ROWID_ASCENDING_ALL_INPUT_DIGESTS_MATCH",
         "all_input_digests_match": True,
@@ -118,7 +120,8 @@ def evaluate_content_matched_copy(directory, evidence_path):
         "model_identity_verified": False,
         "source_artifacts_verified": False,
         "independent_test_verified": False,
-        "header_digest_bound": False,
+        "header_digest_bound": result["header_digest_bound"],
+        "captured_source_rows_match": result["schema_version"] == 2,
         "snapshot_id": None,
         "report": report,
     }
