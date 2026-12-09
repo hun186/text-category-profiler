@@ -13,6 +13,7 @@ import re
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.prediction_evidence import MAX_TOP_K, _line
 from BertScript.prediction_source import source_line
+from BertScript.prediction_model_identity import validate_model_manifest
 
 MAX_LINE_BYTES = 1024 * 1024
 MAX_PAGE = 200
@@ -58,9 +59,11 @@ def _label(value):
 
 def _header(value, run_id):
     version = value.get("schema_version")
-    if type(version) is not int or version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("unsupported evidence version")
     expected = _HEADER if version == 1 else _HEADER | {"source_dataset_sha256", "source_scope"}
+    if version == 3:
+        expected = expected | {"model_manifest"}
     if (set(value) != expected or value["type"] != "header"
             or value["run_id"] != run_id
             or value["position_scope"] != "LOADED_INPUT_ORDER"
@@ -71,9 +74,11 @@ def _header(value, run_id):
             or any(value[field] is not False for field in (
                 "source_artifacts_verified", "row_identity_verified", "calibration_verified"))):
         raise ValueError("invalid evidence header")
-    if version == 2 and (not _hash(value["source_dataset_sha256"])
+    if version >= 2 and (not _hash(value["source_dataset_sha256"])
                          or value["source_scope"] != "SQLITE_LOGICAL_LOAD_SNAPSHOT"):
         raise ValueError("invalid source header")
+    if version == 3:
+        validate_model_manifest(value["model_manifest"])
 
 
 def _validate_row(value, position, ranked, version=1):
@@ -154,7 +159,7 @@ def _inspect_copy(evidence_path, result_path, *, offset, limit, visit=None):
                 if count >= MAX_ROWS:
                     raise ValueError("evidence row limit exceeded")
                 prediction = _validate_row(value, count, header["ranked_pipeline_output"], version)
-                if version == 2:
+                if version >= 2:
                     rowid = value["sqlite_rowid"]
                     if type(rowid) is not int or (prior_rowid is not None and rowid <= prior_rowid):
                         raise ValueError("invalid source row order")
@@ -180,17 +185,18 @@ def _inspect_copy(evidence_path, result_path, *, offset, limit, visit=None):
                 or footer["rows_sha256"] != rows_hash.hexdigest()
                 or footer["legacy_tsv_sha256"] != tsv_hash.hexdigest()):
             raise ValueError("evidence completion digest or count mismatch")
-        if version == 2 and (footer["header_sha256"] != hashlib.sha256(header_raw).hexdigest()
+        if version >= 2 and (footer["header_sha256"] != hashlib.sha256(header_raw).hexdigest()
                              or source_hash.hexdigest() != header["source_dataset_sha256"]):
             raise ValueError("source or header digest mismatch")
     except (OSError, UnicodeError, RecursionError, OverflowError) as exc:
         raise ValueError("offline prediction evidence unreadable") from exc
     return {
         "schema_version": version, "run_id": run_id,
-        "status": "V1_ROWS_AND_TSV_CONSISTENT" if version == 1 else "V2_SOURCE_ROWS_AND_TSV_CONSISTENT",
+        "status": "V1_ROWS_AND_TSV_CONSISTENT" if version == 1 else ("V2_SOURCE_ROWS_AND_TSV_CONSISTENT" if version == 2 else "V3_MODEL_MANIFEST_SOURCE_ROWS_AND_TSV_CONSISTENT"),
+        "model_artifacts_verified": False,
         "row_count": count, "rows_sha256": rows_hash.hexdigest(),
         "legacy_tsv_sha256": tsv_hash.hexdigest(),
-        "header": header, "header_digest_bound": version == 2,
+        "header": header, "header_digest_bound": version >= 2,
         "source_artifacts_verified": False, "row_identity_verified": False,
         "independent_test_verified": False, "model_execution_verified": False,
         "offset": offset, "limit": limit,
