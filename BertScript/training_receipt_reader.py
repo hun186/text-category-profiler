@@ -6,6 +6,7 @@ process liveness, optimizer exposure, checkpoint identity or model quality.
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import re
 
@@ -153,37 +154,39 @@ def catalog_training_receipt_copies(directories, *, offset=0, limit=50):
         if resolved in roots:
             raise ValueError("duplicate catalog directory")
         roots.add(resolved)
-        for path in root.iterdir():
-            scanned += 1
-            if scanned > MAX_ENTRIES:
-                raise ValueError("catalog directory entry limit exceeded")
-            match = _NAME.fullmatch(path.name)
-            if match is None:
-                continue
-            run_id = match.group(1)
-            if run_id in seen:
-                raise ValueError("duplicate training run ID")
-            seen.add(run_id)
-            if len(seen) > MAX_RECEIPTS:
-                raise ValueError("catalog receipt limit exceeded")
-            try:
-                item = read_training_receipt_copy(path)
-            except ValueError:
-                entries.append({"run_id": run_id, "status": "INVALID_RECEIPT",
-                                "integrity": "INVALID", "process_liveness": "UNKNOWN"})
-                continue
-            entries.append({
-                "run_id": run_id, "status": item["status"],
-                "integrity": "INTERNALLY_CONSISTENT", "process_liveness": "UNKNOWN",
-                "model_type": item["model_type"], "started_at": item["started_at"],
-                "finished_at": item["finished_at"], "elapsed_seconds": item["elapsed_seconds"],
-                "reported_global_step": item["reported_global_step"],
-                "train_prepared_rows": item["splits"]["train"]["total_prepared_rows"],
-                "dev_prepared_rows": item["splits"]["dev"]["total_prepared_rows"],
-                "ordered_labels_sha256": item["ordered_labels_sha256"],
-                "checkpoint_verified": False, "optimizer_exposure_verified": False,
-                "receipt_sha256": item["receipt_sha256"],
-            })
+        with os.scandir(root) as iterator:
+            for entry in iterator:
+                scanned += 1
+                if scanned > MAX_ENTRIES:
+                    raise ValueError("catalog directory entry limit exceeded")
+                path = root / entry.name
+                match = _NAME.fullmatch(path.name)
+                if match is None:
+                    continue
+                run_id = match.group(1)
+                if run_id in seen:
+                    raise ValueError("duplicate training run ID")
+                seen.add(run_id)
+                if len(seen) > MAX_RECEIPTS:
+                    raise ValueError("catalog receipt limit exceeded")
+                try:
+                    item = read_training_receipt_copy(path)
+                except ValueError:
+                    entries.append({"run_id": run_id, "status": "INVALID_RECEIPT",
+                                    "integrity": "INVALID", "process_liveness": "UNKNOWN"})
+                    continue
+                entries.append({
+                    "run_id": run_id, "status": item["status"],
+                    "integrity": "INTERNALLY_CONSISTENT", "process_liveness": "UNKNOWN",
+                    "model_type": item["model_type"], "started_at": item["started_at"],
+                    "finished_at": item["finished_at"], "elapsed_seconds": item["elapsed_seconds"],
+                    "reported_global_step": item["reported_global_step"],
+                    "train_prepared_rows": item["splits"]["train"]["total_prepared_rows"],
+                    "dev_prepared_rows": item["splits"]["dev"]["total_prepared_rows"],
+                    "ordered_labels_sha256": item["ordered_labels_sha256"],
+                    "checkpoint_verified": False, "optimizer_exposure_verified": False,
+                    "receipt_sha256": item["receipt_sha256"],
+                })
     valid = [x for x in entries if x["integrity"] == "INTERNALLY_CONSISTENT"]
     invalid = [x for x in entries if x["integrity"] == "INVALID"]
     valid.sort(key=lambda x: x["run_id"])

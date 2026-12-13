@@ -108,6 +108,37 @@ class TrainingReceiptReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "receipt limit"):
                 catalog_training_receipt_copies([self.a])
 
+    def test_streaming_entry_limit_stops_at_first_excess_and_closes_iterator(self):
+        consumed = []
+        closed = []
+        class Scan:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                closed.append(True)
+            def __iter__(self):
+                for i in range(10):
+                    consumed.append(i)
+                    if i > 2:
+                        raise AssertionError("enumerated beyond first excess entry")
+                    yield SimpleNamespace(name=f"unrelated-{i}.txt")
+        with patch("BertScript.training_receipt_reader.os.scandir", return_value=Scan()) as scan:
+            with patch("BertScript.training_receipt_reader.MAX_ENTRIES", 2):
+                with self.assertRaisesRegex(ValueError, "directory entry limit"):
+                    catalog_training_receipt_copies([self.a])
+        scan.assert_called_once_with(self.a)
+        self.assertEqual(consumed, [0, 1, 2])
+        self.assertEqual(closed, [True])
+
+    def test_entry_limit_counts_across_directories_and_exact_boundary(self):
+        (self.a / "unrelated-a.txt").touch()
+        (self.b / "unrelated-b.txt").touch()
+        with patch("BertScript.training_receipt_reader.MAX_ENTRIES", 2):
+            self.assertEqual(catalog_training_receipt_copies([self.a, self.b])["total_receipts"], 0)
+            (self.b / "unrelated-c.txt").touch()
+            with self.assertRaisesRegex(ValueError, "directory entry limit"):
+                catalog_training_receipt_copies([self.a, self.b])
+
     def test_workpool_and_nonrecursive_scope(self):
         root = self.root / "WorkPool_private"
         root.mkdir()
