@@ -12,6 +12,7 @@ import re
 
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.evaluation_snapshot import MODEL_TYPES, _label, _digest_json
+from BertScript.training_checkpoint_observation import validate_checkpoint_observation
 from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -89,8 +90,12 @@ def read_training_receipt_copy(path):
             raise ValueError("training receipt digest mismatch")
         state = record.get("status")
         expected = _FIELDS | ({"exception_type"} if state == "TRAIN_CALL_RAISED" else set())
+        version = record.get("schema_version")
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError("unsupported training receipt version")
+        if version == 2:
+            expected = expected | {"checkpoint_observation"}
         if (set(record) != expected or state not in _STATES
-                or type(record["schema_version"]) is not int or record["schema_version"] != 1
                 or record["run_id"] != match.group(1)
                 or record["scope"] != "PREPARED_TRAINER_INPUTS"
                 or record["model_type"] not in MODEL_TYPES
@@ -128,6 +133,8 @@ def read_training_receipt_copy(path):
                     raise ValueError("invalid exception receipt")
             elif step is not None and not _nonnegative(step):
                 raise ValueError("invalid reported global step")
+        if version == 2:
+            validate_checkpoint_observation(record["checkpoint_observation"], record)
     except (OSError, UnicodeError, RecursionError, OverflowError, TypeError, KeyError) as exc:
         raise ValueError("offline training receipt unreadable") from exc
     return {**record, "receipt_sha256": digest}
@@ -175,6 +182,8 @@ def catalog_training_receipt_copies(directories, *, offset=0, limit=50):
                     entries.append({"run_id": run_id, "status": "INVALID_RECEIPT",
                                     "integrity": "INVALID", "process_liveness": "UNKNOWN"})
                     continue
+                observation = item.get("checkpoint_observation", {"status": "NOT_RECORDED", "model_manifest": None})
+                manifest = observation["model_manifest"]
                 entries.append({
                     "run_id": run_id, "status": item["status"],
                     "integrity": "INTERNALLY_CONSISTENT", "process_liveness": "UNKNOWN",
@@ -186,6 +195,8 @@ def catalog_training_receipt_copies(directories, *, offset=0, limit=50):
                     "ordered_labels_sha256": item["ordered_labels_sha256"],
                     "checkpoint_verified": False, "optimizer_exposure_verified": False,
                     "receipt_sha256": item["receipt_sha256"],
+                    "checkpoint_observation_status": observation["status"],
+                    "checkpoint_manifest_sha256": manifest["manifest_sha256"] if manifest else None,
                 })
     valid = [x for x in entries if x["integrity"] == "INTERNALLY_CONSISTENT"]
     invalid = [x for x in entries if x["integrity"] == "INVALID"]

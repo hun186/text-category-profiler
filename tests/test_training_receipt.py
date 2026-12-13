@@ -117,6 +117,8 @@ class TrainingReceiptTests(unittest.TestCase):
                 result = json.loads(paths[0].read_text())
                 self.assertEqual(result["status"], "TRAIN_CALL_RETURNED")
                 self.assertEqual(result["splits"]["train"]["total_prepared_rows"], 2)
+                self.assertEqual(result["schema_version"], 2)
+                self.assertEqual(result["checkpoint_observation"]["status"], "NO_STEP_CHECKPOINT")
 
 
 if __name__ == "__main__":
