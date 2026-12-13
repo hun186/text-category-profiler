@@ -17,6 +17,7 @@ from BertScript.prediction_alignment import indexed_prediction_batch, restore_pr
 from BertScript.prediction_evidence import publish_prediction_evidence
 from BertScript.prediction_source import load_prediction_source
 from BertScript.prediction_model_identity import capture_model_manifest
+from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 
 configure_pytorch_transformers_backend()
 
@@ -276,6 +277,14 @@ def trainModel():
             **common_args
         )
     
+    prepared = None
+    if getattr(args, "CaptureTrainingEvidence", False):
+        prepared = build_training_receipt(
+            labels=label_names, train_rows=tokenized_dataset["train"],
+            dev_rows=tokenized_dataset["validation"], model_type=args.ModelType,
+            max_length=args.MaxSeqLength, batch_size=batch_size, epochs=num_train_epochs,
+            evaluation_strategy=evaluation_strategy, save_only_model=save_only_model)
+
     trainer = Trainer(
         model,
         training_args,
@@ -285,7 +294,12 @@ def trainModel():
         compute_metrics=(compute_metrics if has_validation else None)
     )
     
-    trainer.train()
+    if prepared is None:
+        trainer.train()
+    else:
+        receipt_path = run_training_with_receipt(
+            trainer, os.path.join(datasetDir, "logs"), prepared)
+        print(f"Training evidence: {receipt_path.name}")
     
     print("Finished Training Model.")
     print("="*50)

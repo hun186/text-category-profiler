@@ -107,6 +107,7 @@ EXPECTED_ACTIONS = [
     ("keep_checkpoint_max", ("-keep_checkpoint_max", "--keep_checkpoint_max"), 1),
     ("SaveOptimizer", ("-SaveOptimizer", "--SaveOptimizer"), False),
     ("CapturePredictionEvidence", ("--CapturePredictionEvidence",), False),
+    ("CaptureTrainingEvidence", ("--CaptureTrainingEvidence",), False),
     ("TextSummarization", ("-TextSum", "--TextSummarization"), False),
     ("nProcess", ("-nProc", "--nProcess"), 1),
     ("nProcessSPC", ("-nProcSPC", "--nProcessSPC"), 1),
@@ -186,6 +187,31 @@ class ClassifierCliContractTests(unittest.TestCase):
             forwarded = shlex.split(command.split(' > ', 1)[0])[2:]
             child = self.module.ClassfierOptionParser(forwarded)
             self.assertIs(child.CapturePredictionEvidence, enabled)
+
+    def test_training_capture_root_stage_and_renderer_roundtrip(self):
+        from text_category_profiler.pipeline.commands import (
+            dataset_command, classifier_command, combine_command, visualization_command,
+        )
+        from BertScript.classifier_stage import render_pytorch_command
+        self.assertTrue(self.module.ClassfierOptionParser(
+            ["--CaptureTrainingEvidence"]).CaptureTrainingEvidence)
+        for enabled in (False, True):
+            for prepared in (False, True):
+                root = self.module.ClassfierOptionParser([
+                    "--CaptureTrainingEvidence", str(enabled),
+                    "--PreparedTaxonomy", str(prepared),
+                ])
+                for factory in (dataset_command, classifier_command,
+                                combine_command, visualization_command):
+                    command = factory(root, args_renderer=self.module.convert_to_args_str)
+                    invocation = command.invocation(root)
+                    forwarded = list(invocation[2:]) if prepared else shlex.split(invocation)[2:]
+                    self.assertIs(self.module.ClassfierOptionParser(forwarded).CaptureTrainingEvidence,
+                                  enabled)
+                rendered = render_pytorch_command(root, "/d", "/m", "/b")
+                forwarded = shlex.split(rendered.split(' > ', 1)[0])[2:]
+                self.assertIs(self.module.ClassfierOptionParser(forwarded).CaptureTrainingEvidence,
+                              enabled)
 
     def test_supported_models_are_pytorch_only(self):
         from contextlib import redirect_stderr
