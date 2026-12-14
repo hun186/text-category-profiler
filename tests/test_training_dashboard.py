@@ -95,8 +95,9 @@ class TrainingDashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_app(path)
 
-    def evaluation_fixture(self, manifest=None, labels=("A", "B", "C")):
-        root = self.root / "evaluation"
+    def evaluation_fixture(self, manifest=None, labels=("A", "B", "C"), *,
+                           name="evaluation", predictions=("A", "A", "B"), second_truth="B"):
+        root = self.root / name
         root.mkdir()
         (root / "TopicAnalysis_LabelList.txt").write_text(
             "\n".join(labels) + "\n", encoding="utf-8")
@@ -105,10 +106,10 @@ class TrainingDashboardTests(unittest.TestCase):
             with conn:
                 conn.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
                 conn.executemany("INSERT INTO sampleSrc VALUES (?,?)",
-                    [("A", "private source one"), ("B", "private source two"),
+                    [("A", "private source one"), (second_truth, "private source two"),
                      ("OUT", "private source three")])
         tsv = root / "test_results.tsv"
-        tsv.write_bytes(b"A\nA\nB\n")
+        tsv.write_bytes(("".join(label + "\n" for label in predictions)).encode("utf-8"))
         kwargs = {}
         if manifest is not None:
             _, source_rows, digest = load_prediction_source(db)
@@ -116,7 +117,7 @@ class TrainingDashboardTests(unittest.TestCase):
                           model_manifest=manifest)
         path = publish_prediction_evidence(root,
             inputs=["private source one", "private source two", "private source three"],
-            predictions=[{"label": label, "score": .8} for label in ("A","A","B")],
+            predictions=[{"label": label, "score": .8} for label in predictions],
             ranked=False, result_path=tsv, max_length=256, **kwargs)
         return root, path
 
@@ -195,6 +196,69 @@ class TrainingDashboardTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;unsafe&lt;/script&gt;", html)
         self.assertNotIn("<script>unsafe</script>", html)
 
+    def test_comparison_same_population_different_predictions_and_detail(self):
+        first = self.evaluation_fixture()
+        second = self.evaluation_fixture(name="second", predictions=("A","B","B"))
+        client = create_app(self.snapshot(), evaluation_copy=first,
+                            comparison_copies=[second]).test_client()
+        for pair in (first, second):
+            for file in pair[0].iterdir():
+                file.unlink()
+        with patch("BertScript.training_dashboard.evaluate_content_matched_copy",
+                   side_effect=AssertionError("source rescan")):
+            response = client.get("/comparison")
+            second_id = second[1].stem.removeprefix("prediction-evidence-")
+            detail = client.get("/evaluation?run=" + second_id)
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("相同評估列與標籤", html)
+        self.assertIn("+50.00", html)
+        self.assertIn("+66.67", html)
+        self.assertIn("100.00%", html)
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn(second_id, detail.get_data(as_text=True))
+        self.assertNotIn("private source", html)
+        self.assertNotIn(str(self.root), html)
+
+    def test_comparison_changed_truth_or_label_order_no_delta(self):
+        first = self.evaluation_fixture()
+        second = self.evaluation_fixture(name="second", second_truth="A")
+        third = self.evaluation_fixture(name="third", labels=("B","A","C"))
+        client = create_app(self.snapshot(), evaluation_copy=first,
+                            comparison_copies=[second, third]).test_client()
+        html = client.get("/comparison").get_data(as_text=True)
+        self.assertEqual(html.count("不可直接比較"), 2)
+        self.assertNotIn("+50.00", html)
+
+    def test_comparison_rejects_duplicate_bad_pair_and_bounds(self):
+        first = self.evaluation_fixture()
+        snapshot = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            create_app(snapshot, evaluation_copy=first, comparison_copies=[first])
+        with self.assertRaisesRegex(ValueError, "at most three"):
+            create_app(snapshot, evaluation_copy=first, comparison_copies=[first]*4)
+        with self.assertRaises(ValueError):
+            create_app(snapshot, comparison_copies=[first])
+        second = self.evaluation_fixture(name="second")
+        second[1].write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            create_app(snapshot, evaluation_copy=first, comparison_copies=[second])
+
+    def test_comparison_http_guards_and_single_copy_compatibility(self):
+        first = self.evaluation_fixture()
+        second = self.evaluation_fixture(name="second")
+        snapshot = self.snapshot()
+        self.assertEqual(create_app(snapshot, evaluation_copy=first).test_client()
+                         .get("/comparison").status_code, 404)
+        client = create_app(snapshot, evaluation_copy=first,
+                            comparison_copies=[second]).test_client()
+        self.assertEqual(client.get("/comparison?path=/tmp/private").status_code, 400)
+        self.assertEqual(client.get("/evaluation?run=bad").status_code, 400)
+        self.assertEqual(client.get("/evaluation?run=" + "0"*32).status_code, 404)
+        self.assertEqual(client.post("/comparison").status_code, 405)
+        self.assertEqual(client.get("/comparison", headers={"Host":"example.com"}).status_code, 403)
+        self.assertEqual(client.get("/comparison").headers["Cache-Control"], "no-store")
+
     def test_cli_build_and_fixed_loopback_serve(self):
         self.receipt()
         output = io.StringIO()
@@ -210,6 +274,13 @@ class TrainingDashboardTests(unittest.TestCase):
         with patch("BertScript.training_dashboard.create_app") as factory:
             main(["serve", "--snapshot", str(path), "--evaluation-copy", "copy", "evidence"])
             factory.assert_called_once_with(str(path), evaluation_copy=["copy", "evidence"])
+        with patch("BertScript.training_dashboard.create_app") as factory:
+            main(["serve", "--snapshot", str(path), "--evaluation-copy", "a", "b",
+                  "--compare-copy", "c", "d", "--compare-copy", "e", "f"])
+            factory.assert_called_once_with(str(path), evaluation_copy=["a","b"],
+                                            comparison_copies=[["c","d"],["e","f"]])
+        with self.assertRaises(SystemExit):
+            main(["serve", "--snapshot", str(path), "--compare-copy", "c", "d"])
         with self.assertRaises(SystemExit):
             main(["serve", "--snapshot", str(path), "--port", "80"])
 

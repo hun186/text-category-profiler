@@ -20,6 +20,7 @@ STATUSES = {
     "INVALID_RECEIPT": "紀錄損毀",
 }
 PAGE_SIZE = 25
+MAX_EVALUATIONS = 4
 _HOST = re.compile(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _PAGE = """<!doctype html>
@@ -46,7 +47,7 @@ dl{display:grid;grid-template-columns:minmax(140px,1fr) 2fr;gap:12px}dd{margin:0
 <h1>Text Category Profiler｜訓練批次中控臺</h1>
 <p class="notice">唯讀歷史快照；來源是否最新、程序是否仍在執行、模型品質與訓練血緣均未驗證。正常返回不代表 Checkpoint 已驗證。</p>
 <p class="muted">快照：<span class="mono">{{ summary.snapshot_id }}</span> ｜ 建立時間（UTC）：{{ summary.created_at }}</p>
-{% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a></p>{% endif %}
+{% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}</p>{% endif %}
 {% if detail %}
 <p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
 <section class="panel"><h2>批次明細</h2>
@@ -97,7 +98,7 @@ body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:11
 table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left}
 code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 </style></head><body>
-<h1>模型測試效能評估</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
+<h1>模型測試效能評估</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}</p>
 <p>離線 Test / fragment（片段級）診斷；所有輸入摘要與預測 TSV 已核對。
 不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>
 <p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
@@ -117,10 +118,66 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 <h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th><th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
 {% for row in rows %}<tr><td>{{ row.label }}</td><td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="8">無此頁資料</td></tr>{% endfor %}
 </tbody></table></div>
-<nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous) }}">上一頁</a>{% endif %}
+<nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous,run=selected_run) }}">上一頁</a>{% endif %}
 <span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
-{% if next_offset is not none %}<a href="{{ url_for('evaluation',offset=next_offset) }}">下一頁</a>{% endif %}</nav>
+{% if next_offset is not none %}<a href="{{ url_for('evaluation',offset=next_offset,run=selected_run) }}">下一頁</a>{% endif %}</nav>
 </body></html>"""
+
+
+_COMPARISON_PAGE = """<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>多批次測試效能比較</title><style>
+body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:1280px;color:#172335}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{padding:9px;border-bottom:1px solid #d9e0e8;text-align:left}
+code{overflow-wrap:anywhere}
+</style></head><body>
+<h1>多批次測試效能比較</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
+<p>依明確選取的離線 Test 片段級證據並列，第一組為基準，不依分數排名。
+只有相同 rowid、輸入摘要、提供真值、標籤順序與評估單位才顯示描述性差值；
+不能證明測試獨立性、實際模型執行、因果效能提升或統計顯著性。</p>
+<div class="scroll"><table><thead><tr><th>Prediction Run ID</th><th>觀測模型</th><th>資料配對</th>
+<th>總列數</th><th>納入</th><th>Coverage</th><th>Accuracy</th><th>Micro F1</th><th>Macro F1</th>
+<th>Weighted F1</th><th>Accuracy 差（百分點）</th><th>Macro F1 差（百分點）</th></tr></thead><tbody>
+{% for row in rows %}<tr><td><a href="{{ url_for('evaluation',run=row.run_id) }}">{{ row.run_id }}</a></td>
+<td>{% if row.manifest %}{{ row.manifest.model_type }} / {{ row.manifest.checkpoint }}<br><code>{{ row.manifest.manifest_sha256 }}</code>{% else %}未知{% endif %}</td>
+<td>{{ row.status }}</td><td>{{ row.total }}</td><td>{{ row.evaluated }}</td><td>{{ percent(row.coverage) }}</td>
+<td>{{ percent(row.accuracy) }}</td><td>{{ percent(row.micro) }}</td><td>{{ percent(row.macro) }}</td>
+<td>{{ percent(row.weighted) }}</td><td>{{ delta(row.accuracy_delta) }}</td><td>{{ delta(row.macro_delta) }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p>不同資料或標籤空間僅並列，不計差值；未定義不補零。相同資料指紋不等於真值認證。
+原始訓練文件數、模型校準及訓練血緣未驗證。</p></body></html>"""
+
+
+def _comparison_rows(evaluations):
+    baseline = next(iter(evaluations.values()))
+    baseline_report = baseline["report"]
+    result = []
+    for evidence in evaluations.values():
+        report = evidence["report"]
+        same = (evidence["population_sha256"] == baseline["population_sha256"]
+                and evidence["ordered_labels_sha256"] == baseline["ordered_labels_sha256"]
+                and evidence["row_count"] == baseline["row_count"]
+                and report["split"] == baseline_report["split"]
+                and report["unit"] == baseline_report["unit"])
+        first = evidence is baseline
+        def difference(value, reference):
+            return value - reference if same and not first and value is not None and reference is not None else None
+        macro = report["macro"]["f1"]["value"]
+        result.append({"run_id": evidence["run_id"],
+            "manifest": evidence["observed_model_manifest"],
+            "status": "基準" if first else ("相同評估列與標籤" if same else "不可直接比較"),
+            "total": report["total_rows"], "evaluated": report["evaluated_rows"],
+            "coverage": report["coverage"], "accuracy": report["accuracy"],
+            "micro": report["micro"]["f1"], "macro": macro,
+            "weighted": report["weighted"]["f1"]["value"],
+            "accuracy_delta": difference(report["accuracy"], baseline_report["accuracy"]),
+            "macro_delta": difference(macro, baseline_report["macro"]["f1"]["value"])})
+    return result
+
+
+def _delta(value):
+    return "—" if value is None else f"{100 * value:+.2f}"
 
 
 def _percent(value):
@@ -144,20 +201,30 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
     catalog = TrainingCatalogSnapshot.open(snapshot_path)
-    # One explicit authorized offline pair; no paths supplied by HTTP clients.
-    evidence = None
-    manifest = None
-    matches = []
-    if evaluation_copy is not None:
-        directory, evidence_path = evaluation_copy
+    # Explicit offline pairs only; all validate before any route is exposed.
+    if (not isinstance(comparison_copies, (tuple, list))
+            or len(comparison_copies) >= MAX_EVALUATIONS
+            or (comparison_copies and evaluation_copy is None)):
+        raise ValueError("comparison requires a primary pair and at most three additional pairs")
+    evaluations = {}
+    associations = {}
+    pairs = [evaluation_copy, *comparison_copies] if evaluation_copy is not None else []
+    for pair in pairs:
+        directory, evidence_path = pair
         evidence = evaluate_content_matched_copy(directory, evidence_path)
-        manifest = evidence["observed_model_manifest"]
-        matches = _matching_training_runs(catalog, manifest)
+        run_id = evidence["run_id"]
+        if run_id in evaluations:
+            raise ValueError("duplicate prediction run ID")
+        evaluations[run_id] = evidence
+        associations[run_id] = _matching_training_runs(catalog, evidence["observed_model_manifest"])
+    primary_run = next(iter(evaluations), None)
+    comparison_available = len(evaluations) > 1
+    comparison_rows = _comparison_rows(evaluations) if comparison_available else []
     app = Flask(__name__, static_folder=None)
     app.config.update(DEBUG=False, TESTING=False)
     counts = {key: catalog.query(status=key, limit=1)["matched_receipts"] for key in STATUSES}
@@ -204,7 +271,8 @@ def create_app(snapshot_path, *, evaluation_copy=None):
         return render_template_string(_PAGE, summary=summary, counts=counts,
             statuses=STATUSES, models=MODEL_TYPES, model=model, status=status,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
-            display=_display, detail=None, evaluation_available=evidence is not None)
+            display=_display, detail=None, evaluation_available=bool(evaluations),
+            comparison_available=comparison_available)
 
     @app.route("/runs/<run_id>", methods=["GET"])
     def run_detail(run_id):
@@ -226,15 +294,21 @@ def create_app(snapshot_path, *, evaluation_copy=None):
         detail += [(label, _display(row[key])) for label, key in fields if key in row]
         return render_template_string(_PAGE, summary=catalog.query(limit=1),
             detail=detail, statuses=STATUSES, display=_display,
-            evaluation_available=evidence is not None)
+            evaluation_available=bool(evaluations), comparison_available=comparison_available)
 
     @app.route("/evaluation", methods=["GET"])
     def evaluation():
-        if evidence is None:
+        if not evaluations:
             abort(404)
-        if set(request.args) - {"offset"} or any(
+        if set(request.args) - {"offset", "run"} or any(
                 len(request.args.getlist(key)) != 1 for key in request.args):
             abort(400)
+        selected_run = request.args.get("run", primary_run)
+        if not _RUN_ID.fullmatch(selected_run):
+            abort(400)
+        evidence = evaluations.get(selected_run)
+        if evidence is None:
+            abort(404)
         raw_offset = request.args.get("offset", "0")
         if not re.fullmatch(r"[0-9]{1,7}", raw_offset):
             abort(400)
@@ -245,10 +319,21 @@ def create_app(snapshot_path, *, evaluation_copy=None):
                    ("Weighted F1", report["weighted"]["f1"]["value"]),
                    ("Coverage", report["coverage"]))
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
-            manifest=manifest, matches=matches, metrics=metrics, percent=_percent,
+            manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
+            metrics=metrics, percent=_percent, selected_run=selected_run,
+            comparison_available=comparison_available,
             rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(report["per_label"]) else None)
+
+    @app.route("/comparison", methods=["GET"])
+    def comparison():
+        if not comparison_available:
+            abort(404)
+        if request.args:
+            abort(400)
+        return render_template_string(_COMPARISON_PAGE, rows=comparison_rows,
+                                      percent=_percent, delta=_delta)
 
     return app
 
@@ -264,13 +349,20 @@ def main(argv=None):
     serve.add_argument("--port", type=int, default=8060)
     serve.add_argument("--evaluation-copy", nargs=2, metavar=("DIRECTORY", "EVIDENCE"),
                        help="Explicit offline test copy and prediction evidence; validate before serving")
+    serve.add_argument("--compare-copy", nargs=2, action="append", default=[],
+                       metavar=("DIRECTORY", "EVIDENCE"), help="Up to three additional offline pairs")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
         return
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024..65535")
-    create_app(args.snapshot, evaluation_copy=args.evaluation_copy).run(
+    if len(args.compare_copy) >= MAX_EVALUATIONS or (args.compare_copy and not args.evaluation_copy):
+        parser.error("--compare-copy requires --evaluation-copy and at most three additional pairs")
+    options = {"evaluation_copy": args.evaluation_copy}
+    if args.compare_copy:
+        options["comparison_copies"] = args.compare_copy
+    create_app(args.snapshot, **options).run(
         host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
 
 

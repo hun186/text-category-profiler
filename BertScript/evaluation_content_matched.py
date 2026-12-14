@@ -37,6 +37,7 @@ def evaluate_content_matched_copy(directory, evidence_path):
     pairs = []
     seen_truth = {}
     binding_hash = hashlib.sha256()
+    population_hash = hashlib.sha256()
     try:
         before_db = _copy_state(database)
         before_labels = _regular_copy_state(label_path)
@@ -90,6 +91,7 @@ def evaluate_content_matched_copy(directory, evidence_path):
                        for candidate in row["scores"]["candidates"]):
                     raise ValueError("score label outside supplied LabelList")
                 pairs.append((truth, row["prediction"]))
+                population_hash.update((_digest_json([rowid, digest, truth]) + "\n").encode("ascii"))
                 binding_hash.update((_digest_json([rowid, digest, truth, row["prediction"]])
                                      + "\n").encode("ascii"))
 
@@ -118,6 +120,8 @@ def evaluate_content_matched_copy(directory, evidence_path):
         "legacy_tsv_sha256": result["legacy_tsv_sha256"],
         "label_list_bytes_sha256": hashlib.sha256(raw_labels).hexdigest(),
         "copy_binding_sha256": binding_hash.hexdigest(),
+        "population_sha256": population_hash.hexdigest(),
+        "ordered_labels_sha256": _digest_json(labels),
         "row_identity_verified": False,
         "truth_provenance_verified": False,
         "model_identity_verified": False,
