@@ -298,7 +298,7 @@ def trainModel():
         trainer.train()
     else:
         receipt_path = run_training_with_receipt(
-            trainer, os.path.join(datasetDir, "logs"), prepared)
+            trainer, os.path.join(datasetDir, "logs"), prepared, output_dir=outputDir)
         print(f"Training evidence: {receipt_path.name}")
     
     print("Finished Training Model.")

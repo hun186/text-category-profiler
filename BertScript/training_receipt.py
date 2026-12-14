@@ -13,6 +13,9 @@ import time
 import uuid
 
 from BertScript.evaluation_snapshot import MODEL_TYPES, _label, _digest_json
+from BertScript.training_checkpoint_observation import (
+    capture_checkpoint_baseline, observe_returned_checkpoint,
+)
 
 
 def _now():
@@ -77,7 +80,7 @@ def _write_receipt(path, payload):
             temp.unlink(missing_ok=True)
 
 
-def run_training_with_receipt(trainer, directory, prepared):
+def run_training_with_receipt(trainer, directory, prepared, *, output_dir=None):
     """Track the existing train() call; no separate training lifecycle.
 
     A started record is not proof a process is still running. Terminal
@@ -95,6 +98,11 @@ def run_training_with_receipt(trainer, directory, prepared):
         raise FileExistsError("training receipt already exists")
     payload = {**prepared, "status": "TRAIN_CALL_ENTERED", "started_at": _now(),
                "finished_at": None, "elapsed_seconds": None, "reported_global_step": None}
+    baseline = None
+    if output_dir is not None:
+        baseline = capture_checkpoint_baseline(output_dir)
+        payload["schema_version"] = 2
+        payload["checkpoint_observation"] = {"status": "NOT_ATTEMPTED", "model_manifest": None}
     _write_receipt(path, payload)
     start = time.monotonic()
     try:
@@ -113,5 +121,8 @@ def run_training_with_receipt(trainer, directory, prepared):
     payload.update(status="TRAIN_CALL_RETURNED", finished_at=_now(),
                    elapsed_seconds=time.monotonic() - start,
                    reported_global_step=step if type(step) is int and step >= 0 else None)
+    if output_dir is not None:
+        payload["checkpoint_observation"] = observe_returned_checkpoint(
+            output_dir, baseline, payload["reported_global_step"], prepared)
     _write_receipt(path, payload)
     return path
