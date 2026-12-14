@@ -147,9 +147,23 @@ def catalog_training_receipt_copies(directories, *, offset=0, limit=50):
     INVALID_RECEIPT with no untrusted payload or absolute path. Duplicate
     run IDs reject the catalog rather than silently select a copy.
     """
-    if (not isinstance(directories, (tuple, list)) or not 1 <= len(directories) <= MAX_DIRECTORIES
-            or not _nonnegative(offset) or type(limit) is not int or not 1 <= limit <= MAX_PAGE):
+    if not _nonnegative(offset) or type(limit) is not int or not 1 <= limit <= MAX_PAGE:
         raise ValueError("invalid training catalog request")
+    ordered = _collect_training_receipt_copies(directories)
+    valid_count = sum(row["integrity"] == "INTERNALLY_CONSISTENT" for row in ordered)
+    page = ordered[offset:offset + limit]
+    return {"schema_version": 1, "scope": "OFFLINE_RECEIPT_CATALOG",
+            "total_receipts": len(ordered), "valid_receipts": valid_count,
+            "invalid_receipts": len(ordered) - valid_count, "offset": offset, "limit": limit,
+            "next_offset": offset + len(page) if offset + len(page) < len(ordered) else None,
+            "rows": page, "source_authenticity_verified": False,
+            "process_liveness_verified": False}
+
+
+def _collect_training_receipt_copies(directories):
+    """Collect bounded summaries in one pass, with the same offline guards."""
+    if not isinstance(directories, (tuple, list)) or not 1 <= len(directories) <= MAX_DIRECTORIES:
+        raise ValueError("invalid training catalog directories")
     roots, seen = set(), set()
     entries = []
     scanned = 0
@@ -203,10 +217,4 @@ def catalog_training_receipt_copies(directories, *, offset=0, limit=50):
     valid.sort(key=lambda x: x["run_id"])
     valid.sort(key=lambda x: _utc(x["started_at"]), reverse=True)
     ordered = valid + sorted(invalid, key=lambda x: x["run_id"])
-    page = ordered[offset:offset + limit]
-    return {"schema_version": 1, "scope": "OFFLINE_RECEIPT_CATALOG",
-            "total_receipts": len(ordered), "valid_receipts": len(valid),
-            "invalid_receipts": len(invalid), "offset": offset, "limit": limit,
-            "next_offset": offset + len(page) if offset + len(page) < len(ordered) else None,
-            "rows": page, "source_authenticity_verified": False,
-            "process_liveness_verified": False}
+    return ordered
