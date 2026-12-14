@@ -1,5 +1,7 @@
 import contextlib
 import io
+import json
+import sqlite3
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -9,6 +11,9 @@ from unittest.mock import patch
 from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app, main
+from BertScript.prediction_evidence import publish_prediction_evidence
+from BertScript.prediction_source import load_prediction_source
+from BertScript.prediction_model_identity import capture_model_manifest
 
 
 class TrainingDashboardTests(unittest.TestCase):
@@ -90,6 +95,106 @@ class TrainingDashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_app(path)
 
+    def evaluation_fixture(self, manifest=None, labels=("A", "B", "C")):
+        root = self.root / "evaluation"
+        root.mkdir()
+        (root / "TopicAnalysis_LabelList.txt").write_text(
+            "\n".join(labels) + "\n", encoding="utf-8")
+        db = root / "test.sql3"
+        with contextlib.closing(sqlite3.connect(db)) as conn:
+            with conn:
+                conn.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
+                conn.executemany("INSERT INTO sampleSrc VALUES (?,?)",
+                    [("A", "private source one"), ("B", "private source two"),
+                     ("OUT", "private source three")])
+        tsv = root / "test_results.tsv"
+        tsv.write_bytes(b"A\nA\nB\n")
+        kwargs = {}
+        if manifest is not None:
+            _, source_rows, digest = load_prediction_source(db)
+            kwargs = dict(source_rows=source_rows, source_dataset_sha256=digest,
+                          model_manifest=manifest)
+        path = publish_prediction_evidence(root,
+            inputs=["private source one", "private source two", "private source three"],
+            predictions=[{"label": label, "score": .8} for label in ("A","A","B")],
+            ranked=False, result_path=tsv, max_length=256, **kwargs)
+        return root, path
+
+    def test_evaluation_real_v1_metrics_coverage_and_no_rescan(self):
+        pair = self.evaluation_fixture()
+        snapshot = self.snapshot()
+        client = create_app(snapshot, evaluation_copy=pair).test_client()
+        for file in pair[0].iterdir():
+            file.unlink()
+        with patch("BertScript.training_dashboard.evaluate_content_matched_copy",
+                   side_effect=AssertionError("source rescan")):
+            page = client.get("/evaluation")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("50.00%", html)
+        self.assertIn("66.67%", html)
+        self.assertIn("未定義", html)
+        self.assertIn("舊版證據", html)
+        self.assertIn("模型空間外真值 1 筆", html)
+        self.assertNotIn("private source", html)
+        self.assertNotIn(str(self.root), html)
+        self.assertIn('href="/evaluation"', client.get("/").get_data(as_text=True))
+        self.assertEqual(page.headers["Cache-Control"], "no-store")
+
+    def test_evaluation_v3_matches_only_observed_manifest(self):
+        output = self.root / "model"
+        output.mkdir()
+        label_path = output / "TopicAnalysis_LabelList.txt"
+        label_path.write_bytes(b"A\nB\nC\n")
+        checkpoint = output / "checkpoint-3"
+
+        def train():
+            checkpoint.mkdir()
+            (checkpoint / "model.safetensors").write_bytes(b"fixture")
+            (checkpoint / "tokenizer.json").write_bytes(b"fixture tokenizer")
+            (checkpoint / "config.json").write_text(
+                json.dumps({"id2label": {"0":"A", "1":"B", "2":"C"}}), encoding="utf-8")
+
+        prepared = build_training_receipt(labels=["A","B","C"], train_rows=[{"labels":0}],
+            dev_rows=[], model_type="PytorchMMBERT", max_length=256, batch_size=12,
+            epochs=3, evaluation_strategy="no", save_only_model=True)
+        matched = run_training_with_receipt(SimpleNamespace(train=train,
+            state=SimpleNamespace(global_step=3)), self.logs, prepared, output_dir=output)
+        unrelated = self.receipt()
+        manifest = capture_model_manifest(checkpoint, model_type="PytorchMMBERT",
+                                          label_path=label_path)
+        pair = self.evaluation_fixture(manifest)
+        client = create_app(self.snapshot(), evaluation_copy=pair).test_client()
+        html = client.get("/evaluation").get_data(as_text=True)
+        self.assertIn(manifest["manifest_sha256"], html)
+        self.assertIn(matched.stem.removeprefix("training-evidence-"), html)
+        self.assertNotIn(unrelated.stem.removeprefix("training-evidence-"), html)
+        self.assertIn("非因果血緣證明", html)
+
+    def test_evaluation_optional_invalid_and_request_guards(self):
+        snapshot = self.snapshot()
+        self.assertEqual(create_app(snapshot).test_client().get("/evaluation").status_code, 404)
+        pair = self.evaluation_fixture()
+        client = create_app(snapshot, evaluation_copy=pair).test_client()
+        for url in ("/evaluation?path=/tmp/private", "/evaluation?offset=-1",
+                    "/evaluation?offset=1&offset=2"):
+            self.assertEqual(client.get(url).status_code, 400)
+        self.assertEqual(client.post("/evaluation").status_code, 405)
+        self.assertEqual(client.get("/evaluation", headers={"Host":"external.example"}).status_code, 403)
+        pair[1].write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            create_app(snapshot, evaluation_copy=pair)
+
+    def test_evaluation_pagination_and_escaped_labels(self):
+        pair = self.evaluation_fixture(labels=("A","B") +
+            tuple("label"+str(i) for i in range(23)) + ("<script>unsafe</script>",))
+        client = create_app(self.snapshot(), evaluation_copy=pair).test_client()
+        self.assertIn("下一頁", client.get("/evaluation").get_data(as_text=True))
+        html = client.get("/evaluation?offset=25").get_data(as_text=True)
+        self.assertIn("上一頁", html)
+        self.assertIn("&lt;script&gt;unsafe&lt;/script&gt;", html)
+        self.assertNotIn("<script>unsafe</script>", html)
+
     def test_cli_build_and_fixed_loopback_serve(self):
         self.receipt()
         output = io.StringIO()
@@ -99,8 +204,12 @@ class TrainingDashboardTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         with patch("BertScript.training_dashboard.create_app") as factory:
             main(["serve", "--snapshot", str(path), "--port", "8061"])
+            factory.assert_called_once_with(str(path), evaluation_copy=None)
             factory.return_value.run.assert_called_once_with(
                 host="127.0.0.1", port=8061, debug=False, use_reloader=False)
+        with patch("BertScript.training_dashboard.create_app") as factory:
+            main(["serve", "--snapshot", str(path), "--evaluation-copy", "copy", "evidence"])
+            factory.assert_called_once_with(str(path), evaluation_copy=["copy", "evidence"])
         with self.assertRaises(SystemExit):
             main(["serve", "--snapshot", str(path), "--port", "80"])
 
