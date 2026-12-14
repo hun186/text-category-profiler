@@ -126,6 +126,7 @@ def evaluate_content_matched_copy(directory, evidence_path):
         "header_digest_bound": result["header_digest_bound"],
         "captured_source_rows_match": result["schema_version"] >= 2,
         "captured_model_label_order_matches": result["schema_version"] == 3,
+        "observed_model_manifest": result["header"].get("model_manifest"),
         "snapshot_id": None,
         "report": report,
     }

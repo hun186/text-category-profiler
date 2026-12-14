@@ -8,6 +8,7 @@ import ipaddress
 import re
 
 from BertScript.evaluation_snapshot import MODEL_TYPES
+from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -45,6 +46,7 @@ dl{display:grid;grid-template-columns:minmax(140px,1fr) 2fr;gap:12px}dd{margin:0
 <h1>Text Category Profiler｜訓練批次中控臺</h1>
 <p class="notice">唯讀歷史快照；來源是否最新、程序是否仍在執行、模型品質與訓練血緣均未驗證。正常返回不代表 Checkpoint 已驗證。</p>
 <p class="muted">快照：<span class="mono">{{ summary.snapshot_id }}</span> ｜ 建立時間（UTC）：{{ summary.created_at }}</p>
+{% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a></p>{% endif %}
 {% if detail %}
 <p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
 <section class="panel"><h2>批次明細</h2>
@@ -85,11 +87,77 @@ def _display(value):
     return value
 
 
-def create_app(snapshot_path):
+_EVALUATION_PAGE = """<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>測試效能評估</title><style>
+body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:1180px;color:#172335}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.metric{padding:12px;border:1px solid #d9e0e8;border-radius:8px}
+.metric strong{display:block;font-size:1.5rem} .scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left}
+code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
+</style></head><body>
+<h1>模型測試效能評估</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
+<p>離線 Test / fragment（片段級）診斷；所有輸入摘要與預測 TSV 已核對。
+不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>
+<p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
+<p>證據範圍：{{ evidence.scope }} ｜ 來源列綁定：{{ '有' if evidence.captured_source_rows_match else '未知' }}</p>
+<p>資料配對指紋：<code>{{ evidence.copy_binding_sha256 }}</code></p>
+{% if manifest %}
+<p>觀測模型：{{ manifest.model_type }} / {{ manifest.checkpoint }}<br>Manifest：<code>{{ manifest.manifest_sha256 }}</code></p>
+<p>快照中相同觀測指紋的訓練批次：{{ matches|length }} 筆（非因果血緣證明）</p>
+{% for run_id in matches %}<p><a href="{{ url_for('run_detail',run_id=run_id) }}">{{ run_id }}</a></p>{% endfor %}
+{% else %}<p>觀測模型與訓練批次關聯：未知（舊版證據未記錄模型 Manifest）。</p>{% endif %}
+<div class="cards">{% for label,value in metrics %}<div class="metric">{{ label }}<strong>{{ percent(value) }}</strong></div>{% endfor %}</div>
+<p>全部 {{ report.total_rows }} 筆；納入評估 {{ report.evaluated_rows }} 筆；無真值 {{ report.unlabeled_rows }} 筆；
+模型空間外真值 {{ report.out_of_space_rows }} 筆；重複輸入額外列 {{ evidence.duplicate_input_rows }} 筆。</p>
+<p>有支持類別 {{ report.supported_labels }} / {{ report.model_labels|length }}；
+Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標不補為零；分母為有支持且指標有定義的類別。</p>
+<p>原始訓練文件數未知，不以 prepared rows 或 Test support 推測少樣本分層。</p>
+<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th><th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.label }}</td><td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="8">無此頁資料</td></tr>{% endfor %}
+</tbody></table></div>
+<nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous) }}">上一頁</a>{% endif %}
+<span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
+{% if next_offset is not none %}<a href="{{ url_for('evaluation',offset=next_offset) }}">下一頁</a>{% endif %}</nav>
+</body></html>"""
+
+
+def _percent(value):
+    return "未定義" if value is None else f"{value:.2%}"
+
+
+def _matching_training_runs(catalog, manifest):
+    if manifest is None:
+        return []
+    matches = []
+    offset = 0
+    while True:
+        page = catalog.query(offset=offset, limit=200)
+        for row in page["rows"]:
+            if (row.get("checkpoint_manifest_sha256") == manifest["manifest_sha256"]
+                    and row.get("model_type") == manifest["model_type"]
+                    and row.get("ordered_labels_sha256") == manifest["ordered_labels_sha256"]):
+                matches.append(row["run_id"])
+        offset = page["next_offset"]
+        if offset is None:
+            return matches
+
+
+def create_app(snapshot_path, *, evaluation_copy=None):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
     catalog = TrainingCatalogSnapshot.open(snapshot_path)
+    # One explicit authorized offline pair; no paths supplied by HTTP clients.
+    evidence = None
+    manifest = None
+    matches = []
+    if evaluation_copy is not None:
+        directory, evidence_path = evaluation_copy
+        evidence = evaluate_content_matched_copy(directory, evidence_path)
+        manifest = evidence["observed_model_manifest"]
+        matches = _matching_training_runs(catalog, manifest)
     app = Flask(__name__, static_folder=None)
     app.config.update(DEBUG=False, TESTING=False)
     counts = {key: catalog.query(status=key, limit=1)["matched_receipts"] for key in STATUSES}
@@ -136,7 +204,7 @@ def create_app(snapshot_path):
         return render_template_string(_PAGE, summary=summary, counts=counts,
             statuses=STATUSES, models=MODEL_TYPES, model=model, status=status,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
-            display=_display, detail=None)
+            display=_display, detail=None, evaluation_available=evidence is not None)
 
     @app.route("/runs/<run_id>", methods=["GET"])
     def run_detail(run_id):
@@ -157,7 +225,30 @@ def create_app(snapshot_path):
         detail = [("狀態", STATUSES[row["status"]]), ("程序即時狀態", "未知")]
         detail += [(label, _display(row[key])) for label, key in fields if key in row]
         return render_template_string(_PAGE, summary=catalog.query(limit=1),
-            detail=detail, statuses=STATUSES, display=_display)
+            detail=detail, statuses=STATUSES, display=_display,
+            evaluation_available=evidence is not None)
+
+    @app.route("/evaluation", methods=["GET"])
+    def evaluation():
+        if evidence is None:
+            abort(404)
+        if set(request.args) - {"offset"} or any(
+                len(request.args.getlist(key)) != 1 for key in request.args):
+            abort(400)
+        raw_offset = request.args.get("offset", "0")
+        if not re.fullmatch(r"[0-9]{1,7}", raw_offset):
+            abort(400)
+        offset = int(raw_offset)
+        report = evidence["report"]
+        metrics = (("Accuracy", report["accuracy"]), ("Micro F1", report["micro"]["f1"]),
+                   ("Macro F1", report["macro"]["f1"]["value"]),
+                   ("Weighted F1", report["weighted"]["f1"]["value"]),
+                   ("Coverage", report["coverage"]))
+        return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
+            manifest=manifest, matches=matches, metrics=metrics, percent=_percent,
+            rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
+            previous=max(0, offset-PAGE_SIZE) if offset else None,
+            next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(report["per_label"]) else None)
 
     return app
 
@@ -171,14 +262,16 @@ def main(argv=None):
     serve = sub.add_parser("serve", help="Open one snapshot on local loopback only")
     serve.add_argument("--snapshot", required=True)
     serve.add_argument("--port", type=int, default=8060)
+    serve.add_argument("--evaluation-copy", nargs=2, metavar=("DIRECTORY", "EVIDENCE"),
+                       help="Explicit offline test copy and prediction evidence; validate before serving")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
         return
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024..65535")
-    create_app(args.snapshot).run(host="127.0.0.1", port=args.port,
-                                 debug=False, use_reloader=False)
+    create_app(args.snapshot, evaluation_copy=args.evaluation_copy).run(
+        host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
 
 
 if __name__ == "__main__":
