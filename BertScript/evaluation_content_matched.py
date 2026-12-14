@@ -21,18 +21,22 @@ MAX_TEXT_BYTES = 256 * 1024
 MAX_LABEL_SQL_BYTES = 4096
 
 
-def evaluate_content_matched_copy(directory, evidence_path):
+def evaluate_content_matched_copy(directory, evidence_path, *, split="test", include_input_hashes=False):
     """Return descriptive metrics only after complete input and TSV checks.
 
     Explicitly selected authorized, independent quiescent copies required.
-    Fixed test.sql3, test_results.tsv and TopicAnalysis_LabelList.txt names.
+    Fixed {split}.sql3, test_results.tsv and TopicAnalysis_LabelList.txt names.
+    Split is operator-declared, not authenticated by prediction evidence.
+    Optional distinct input hashes are private diagnostics, not raw text.
     Exact UTF-8 hashes compare pre-tokenization texts, not token IDs.
     Repeated text with conflicting supplied truth fails closed.
     """
+    if split not in ("train", "dev", "test") or type(include_input_hashes) is not bool:
+        raise ValueError("invalid evaluation split or hash option")
     root = Path(directory)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("offline directory required")
-    database = root / "test.sql3"
+    database = root / (split + ".sql3")
     label_path = root / "TopicAnalysis_LabelList.txt"
     pairs = []
     seen_truth = {}
@@ -106,9 +110,9 @@ def evaluate_content_matched_copy(directory, evidence_path):
             raise ValueError("offline database or LabelList changed during evaluation")
     except (OSError, sqlite3.Error, UnicodeError, RuntimeError) as exc:
         raise ValueError("offline content-matched copy unreadable") from exc
-    report = evaluate_training_strata(labels, pairs, split="test", unit="fragment",
+    report = evaluate_training_strata(labels, pairs, split=split, unit="fragment",
                                       training_counts={})
-    return {
+    output = {
         "schema_version": 1,
         "scope": "V{}_CONTENT_MATCHED_COPY_DIAGNOSTIC".format(result["schema_version"]),
         "run_id": result["run_id"],
@@ -131,6 +135,11 @@ def evaluate_content_matched_copy(directory, evidence_path):
         "captured_source_rows_match": result["schema_version"] >= 2,
         "captured_model_label_order_matches": result["schema_version"] == 3,
         "observed_model_manifest": result["header"].get("model_manifest"),
+        "observed_max_length": result["header"]["max_length"],
+        "split_provenance_verified": False,
         "snapshot_id": None,
         "report": report,
     }
+    if include_input_hashes:
+        output["distinct_input_sha256"] = sorted(seen_truth)
+    return output

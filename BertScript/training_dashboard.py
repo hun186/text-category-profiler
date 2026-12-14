@@ -47,7 +47,7 @@ dl{display:grid;grid-template-columns:minmax(140px,1fr) 2fr;gap:12px}dd{margin:0
 <h1>Text Category Profiler｜訓練批次中控臺</h1>
 <p class="notice">唯讀歷史快照；來源是否最新、程序是否仍在執行、模型品質與訓練血緣均未驗證。正常返回不代表 Checkpoint 已驗證。</p>
 <p class="muted">快照：<span class="mono">{{ summary.snapshot_id }}</span> ｜ 建立時間（UTC）：{{ summary.created_at }}</p>
-{% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}</p>{% endif %}
+{% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>{% endif %}
 {% if detail %}
 <p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
 <section class="panel"><h2>批次明細</h2>
@@ -98,8 +98,8 @@ body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:11
 table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left}
 code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 </style></head><body>
-<h1>模型測試效能評估</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}</p>
-<p>離線 Test / fragment（片段級）診斷；所有輸入摘要與預測 TSV 已核對。
+<h1>模型效能評估：{{ report.split|upper }}</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>
+<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。所有輸入摘要與預測 TSV 已核對。
 不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>
 <p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
 <p>證據範圍：{{ evidence.scope }} ｜ 來源列綁定：{{ '有' if evidence.captured_source_rows_match else '未知' }}</p>
@@ -147,6 +147,60 @@ code{overflow-wrap:anywhere}
 </tbody></table></div>
 <p>不同資料或標籤空間僅並列，不計差值；未定義不補零。相同資料指紋不等於真值認證。
 原始訓練文件數、模型校準及訓練血緣未驗證。</p></body></html>"""
+
+
+_CROSS_SPLIT_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<title>Train／Dev／Test 交叉診斷</title><style>
+body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:1180px;color:#172335}
+table{border-collapse:collapse;width:100%}td,th{padding:9px;border-bottom:1px solid #d9e0e8;text-align:left}
+.scroll{overflow-x:auto}
+</style></head><body><h1>Train／Dev／Test 交叉診斷</h1>
+<p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
+<p>資料分割由操作者聲明。Train 為固定模型對已見資料的擬合診斷，不是訓練 Loss；
+Dev 可作選模診斷；Test 的獨立性未驗證。不同分割的樣本分布及支持數可能不同。</p>
+<p>觀測模型檔案指紋、標籤順序及宣告 max_length：{{ '全部相符' if same_model else '不一致或未知' }}。
+這不證明實際載入權重、相同前處理或訓練血緣。</p>
+<div class="scroll"><table><thead><tr><th>Split</th><th>列數</th><th>納入</th><th>Coverage</th><th>Accuracy</th><th>Macro F1</th><th>有支持類別</th><th>明細</th></tr></thead><tbody>
+{% for split,row in rows %}<tr><td>{{ split|upper }}</td>{% if row %}<td>{{ row.report.total_rows }}</td><td>{{ row.report.evaluated_rows }}</td>
+<td>{{ percent(row.report.coverage) }}</td><td>{{ percent(row.report.accuracy) }}</td><td>{{ percent(row.report.macro.f1.value) }}</td>
+<td>{{ row.report.supported_labels }}/{{ row.report.model_labels|length }}</td><td><a href="{{ url_for('evaluation',run=row.run_id) }}">檢視</a></td>
+{% else %}<td colspan="7">未提供</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+<h2>跨分割完全相同輸入檢查</h2>
+{% for pair in overlaps %}<p>{{ pair.left|upper }} / {{ pair.right|upper }}：{{ pair.count }} 個相同的 distinct input hash</p>{% endfor %}
+<p>僅檢查完全相同的片段摘要；不檢查原始文件 ID、相鄰切片或近重複，零交集不代表獨立測試。</p>
+<h2>描述性差距（百分點）</h2>
+{% for gap in gaps %}<p>{{ gap.left|upper }} − {{ gap.right|upper }}：Accuracy {{ delta(gap.accuracy) }}；Macro F1 {{ delta(gap.macro) }}</p>{% endfor %}
+<p>僅兩組觀測模型、標籤及 max_length 一致且指標有定義時顯示差值。
+Train 高於 Dev/Test 可提示過擬合風險；三者皆低可提示學習不足；Dev/Test 差異可能源於分布或抽樣。
+這些是人工診斷線索，不是成因判定。</p></body></html>"""
+
+
+def _split_signature(evidence):
+    manifest = evidence["observed_model_manifest"]
+    if manifest is None:
+        return None
+    return (manifest["manifest_sha256"], evidence["ordered_labels_sha256"],
+            evidence["observed_max_length"], evidence["report"]["unit"])
+
+
+def _cross_split_diagnostics(evaluations):
+    by_split = {e["report"]["split"]: e for e in evaluations.values()}
+    rows = [(split, by_split.get(split)) for split in ("train", "dev", "test")]
+    available = [(split, e) for split, e in rows if e is not None]
+    signatures = [_split_signature(e) for _, e in available]
+    same_model = signatures[0] is not None and all(s == signatures[0] for s in signatures)
+    overlaps, gaps = [], []
+    for i, (left, a) in enumerate(available):
+        for right, b in available[i+1:]:
+            overlaps.append({"left": left, "right": right,
+                "count": len(set(a["distinct_input_sha256"]) & set(b["distinct_input_sha256"]))})
+            comparable = _split_signature(a) is not None and _split_signature(a) == _split_signature(b)
+            def difference(x, y):
+                return x-y if comparable and x is not None and y is not None else None
+            gaps.append({"left": left, "right": right,
+                "accuracy": difference(a["report"]["accuracy"], b["report"]["accuracy"]),
+                "macro": difference(a["report"]["macro"]["f1"]["value"], b["report"]["macro"]["f1"]["value"])})
+    return rows, same_model, overlaps, gaps
 
 
 def _comparison_rows(evaluations):
@@ -201,7 +255,7 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=()):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
@@ -211,19 +265,33 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
             or len(comparison_copies) >= MAX_EVALUATIONS
             or (comparison_copies and evaluation_copy is None)):
         raise ValueError("comparison requires a primary pair and at most three additional pairs")
+    if (not isinstance(split_copies, (list, tuple)) or len(split_copies) > 2
+            or (split_copies and (evaluation_copy is None or comparison_copies))):
+        raise ValueError("split diagnostics require Test primary and no comparison copies")
+    seen_splits = {"test"}
+    for split, _, _ in split_copies:
+        if split not in ("train", "dev") or split in seen_splits:
+            raise ValueError("duplicate or invalid diagnostic split")
+        seen_splits.add(split)
     evaluations = {}
     associations = {}
-    pairs = [evaluation_copy, *comparison_copies] if evaluation_copy is not None else []
-    for pair in pairs:
-        directory, evidence_path = pair
-        evidence = evaluate_content_matched_copy(directory, evidence_path)
+    pairs = [("test", *pair) for pair in [evaluation_copy, *comparison_copies]] if evaluation_copy is not None else []
+    pairs.extend(split_copies)
+    for split, directory, evidence_path in pairs:
+        evidence = evaluate_content_matched_copy(directory, evidence_path, split=split,
+                                                  include_input_hashes=bool(split_copies))
         run_id = evidence["run_id"]
         if run_id in evaluations:
             raise ValueError("duplicate prediction run ID")
         evaluations[run_id] = evidence
         associations[run_id] = _matching_training_runs(catalog, evidence["observed_model_manifest"])
     primary_run = next(iter(evaluations), None)
-    comparison_available = len(evaluations) > 1
+    cross_split_available = bool(split_copies)
+    comparison_available = len(evaluations) > 1 and not cross_split_available
+    cross_diagnostics = _cross_split_diagnostics(evaluations) if cross_split_available else None
+    # Only aggregate counts are needed after startup; do not retain individual hashes.
+    for evidence in evaluations.values():
+        evidence.pop("distinct_input_sha256", None)
     comparison_rows = _comparison_rows(evaluations) if comparison_available else []
     app = Flask(__name__, static_folder=None)
     app.config.update(DEBUG=False, TESTING=False)
@@ -272,7 +340,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
             statuses=STATUSES, models=MODEL_TYPES, model=model, status=status,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             display=_display, detail=None, evaluation_available=bool(evaluations),
-            comparison_available=comparison_available)
+            comparison_available=comparison_available, cross_split_available=cross_split_available)
 
     @app.route("/runs/<run_id>", methods=["GET"])
     def run_detail(run_id):
@@ -294,7 +362,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
         detail += [(label, _display(row[key])) for label, key in fields if key in row]
         return render_template_string(_PAGE, summary=catalog.query(limit=1),
             detail=detail, statuses=STATUSES, display=_display,
-            evaluation_available=bool(evaluations), comparison_available=comparison_available)
+            evaluation_available=bool(evaluations), comparison_available=comparison_available, cross_split_available=cross_split_available)
 
     @app.route("/evaluation", methods=["GET"])
     def evaluation():
@@ -321,7 +389,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
             metrics=metrics, percent=_percent, selected_run=selected_run,
-            comparison_available=comparison_available,
+            comparison_available=comparison_available, cross_split_available=cross_split_available,
             rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(report["per_label"]) else None)
@@ -334,6 +402,16 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=()):
             abort(400)
         return render_template_string(_COMPARISON_PAGE, rows=comparison_rows,
                                       percent=_percent, delta=_delta)
+
+    @app.route("/cross-split", methods=["GET"])
+    def cross_split():
+        if not cross_split_available:
+            abort(404)
+        if request.args:
+            abort(400)
+        rows, same_model, overlaps, gaps = cross_diagnostics
+        return render_template_string(_CROSS_SPLIT_PAGE, rows=rows, same_model=same_model,
+            overlaps=overlaps, gaps=gaps, percent=_percent, delta=_delta)
 
     return app
 
@@ -351,6 +429,8 @@ def main(argv=None):
                        help="Explicit offline test copy and prediction evidence; validate before serving")
     serve.add_argument("--compare-copy", nargs=2, action="append", default=[],
                        metavar=("DIRECTORY", "EVIDENCE"), help="Up to three additional offline pairs")
+    serve.add_argument("--split-copy", nargs=3, action="append", default=[],
+                       metavar=("SPLIT", "DIRECTORY", "EVIDENCE"), help="Explicit train/dev offline copy")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -359,7 +439,13 @@ def main(argv=None):
         parser.error("port must be 1024..65535")
     if len(args.compare_copy) >= MAX_EVALUATIONS or (args.compare_copy and not args.evaluation_copy):
         parser.error("--compare-copy requires --evaluation-copy and at most three additional pairs")
+    if args.split_copy and (args.compare_copy or not args.evaluation_copy or len(args.split_copy) > 2
+            or any(pair[0] not in ("train", "dev") for pair in args.split_copy)
+            or len({pair[0] for pair in args.split_copy}) != len(args.split_copy)):
+        parser.error("--split-copy requires Test primary, unique train/dev and no --compare-copy")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.split_copy:
+        options["split_copies"] = args.split_copy
     if args.compare_copy:
         options["comparison_copies"] = args.compare_copy
     create_app(args.snapshot, **options).run(
