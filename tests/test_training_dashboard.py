@@ -96,12 +96,12 @@ class TrainingDashboardTests(unittest.TestCase):
             create_app(path)
 
     def evaluation_fixture(self, manifest=None, labels=("A", "B", "C"), *,
-                           name="evaluation", predictions=("A", "A", "B"), second_truth="B"):
+                           name="evaluation", predictions=("A", "A", "B"), second_truth="B", split="test"):
         root = self.root / name
         root.mkdir()
         (root / "TopicAnalysis_LabelList.txt").write_text(
             "\n".join(labels) + "\n", encoding="utf-8")
-        db = root / "test.sql3"
+        db = root / (split + ".sql3")
         with contextlib.closing(sqlite3.connect(db)) as conn:
             with conn:
                 conn.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
@@ -258,6 +258,83 @@ class TrainingDashboardTests(unittest.TestCase):
         self.assertEqual(client.post("/comparison").status_code, 405)
         self.assertEqual(client.get("/comparison", headers={"Host":"example.com"}).status_code, 403)
         self.assertEqual(client.get("/comparison").headers["Cache-Control"], "no-store")
+
+    def split_manifest(self):
+        output = self.root / "model"
+        output.mkdir()
+        labels = output / "TopicAnalysis_LabelList.txt"
+        labels.write_bytes(b"A\nB\nC\n")
+        checkpoint = output / "checkpoint-3"
+        checkpoint.mkdir()
+        (checkpoint / "model.safetensors").write_bytes(b"fixture")
+        (checkpoint / "tokenizer.json").write_bytes(b"fixture tokenizer")
+        (checkpoint / "config.json").write_text(
+            json.dumps({"id2label":{"0":"A","1":"B","2":"C"}}), encoding="utf-8")
+        return capture_model_manifest(checkpoint, model_type="PytorchMMBERT", label_path=labels)
+
+    def test_cross_split_same_observed_model_and_exact_overlap(self):
+        manifest = self.split_manifest()
+        test = self.evaluation_fixture(manifest)
+        train = self.evaluation_fixture(manifest, name="train", split="train",
+                                        predictions=("A","B","B"))
+        dev = self.evaluation_fixture(manifest, name="dev", split="dev")
+        client = create_app(self.snapshot(), evaluation_copy=test,
+                            split_copies=[("train", *train), ("dev", *dev)]).test_client()
+        for pair in (train, dev, test):
+            for file in pair[0].iterdir():
+                file.unlink()
+        html = client.get("/cross-split").get_data(as_text=True)
+        self.assertIn("全部相符", html)
+        self.assertIn("TRAIN / DEV：3 個", html)
+        self.assertIn("TRAIN − TEST：Accuracy +50.00", html)
+        self.assertIn("零交集不代表獨立測試", html)
+        self.assertNotIn("private source", html)
+        detail = client.get("/evaluation?run=" + train[1].stem.removeprefix("prediction-evidence-"))
+        self.assertIn("模型效能評估：TRAIN", detail.get_data(as_text=True))
+        self.assertEqual(client.get("/comparison").status_code, 404)
+
+    def test_cross_split_unknown_model_suppresses_gaps_and_missing_visible(self):
+        test = self.evaluation_fixture()
+        train = self.evaluation_fixture(name="train", split="train", predictions=("A","B","B"))
+        client = create_app(self.snapshot(), evaluation_copy=test,
+                            split_copies=[("train", *train)]).test_client()
+        html = client.get("/cross-split").get_data(as_text=True)
+        self.assertIn("不一致或未知", html)
+        self.assertIn("未提供", html)
+        self.assertIn("TRAIN − TEST：Accuracy —", html)
+        self.assertNotIn("+50.00", html)
+
+    def test_cross_split_rejects_invalid_duplicate_and_corrupt_pairs(self):
+        test = self.evaluation_fixture()
+        train = self.evaluation_fixture(name="train", split="train")
+        snapshot = self.snapshot()
+        for copies in ([("test", *test)], [("train", *train)]*2, [("dev", *train)]):
+            with self.assertRaises(ValueError):
+                create_app(snapshot, evaluation_copy=test, split_copies=copies)
+        with self.assertRaises(ValueError):
+            create_app(snapshot, evaluation_copy=test, comparison_copies=[train],
+                       split_copies=[("train", *train)])
+        train[1].write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            create_app(snapshot, evaluation_copy=test, split_copies=[("train", *train)])
+
+    def test_cross_split_http_and_cli_guards(self):
+        test = self.evaluation_fixture()
+        train = self.evaluation_fixture(name="train", split="train")
+        snapshot = self.snapshot()
+        client = create_app(snapshot, evaluation_copy=test,
+                            split_copies=[("train", *train)]).test_client()
+        self.assertEqual(client.get("/cross-split?path=/tmp/private").status_code, 400)
+        self.assertEqual(client.post("/cross-split").status_code, 405)
+        self.assertEqual(client.get("/cross-split", headers={"Host":"example.com"}).status_code, 403)
+        self.assertEqual(client.get("/cross-split").headers["Cache-Control"], "no-store")
+        with patch("BertScript.training_dashboard.create_app") as factory:
+            main(["serve", "--snapshot", str(snapshot), "--evaluation-copy", "a", "b",
+                  "--split-copy", "train", "c", "d"])
+            factory.assert_called_once_with(str(snapshot), evaluation_copy=["a","b"],
+                                            split_copies=[["train","c","d"]])
+        with self.assertRaises(SystemExit):
+            main(["serve", "--snapshot", str(snapshot), "--split-copy", "train", "c", "d"])
 
     def test_cli_build_and_fixed_loopback_serve(self):
         self.receipt()
