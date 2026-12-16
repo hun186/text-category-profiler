@@ -336,6 +336,75 @@ class TrainingDashboardTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             main(["serve", "--snapshot", str(snapshot), "--split-copy", "train", "c", "d"])
 
+    def training_inventory_fixture(self):
+        root = self.root / "train-inventory"
+        root.mkdir()
+        (root / "TopicAnalysis_LabelList.txt").write_bytes(b"A\nB\nC\n")
+        with contextlib.closing(sqlite3.connect(root / "train.sql3")) as db:
+            with db:
+                db.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
+                db.executemany("INSERT INTO sampleSrc VALUES (?,?)",
+                    [("A", "private train")] * 50 + [("B", "private train")] * 51 + [("OUT", "private train")])
+        return root
+
+    def test_train_inventory_http_counts_strata_and_no_rescan(self):
+        from BertScript.training_stored_support import stored_train_support
+        from BertScript.evaluation_content_matched import evaluate_content_matched_copy
+        pair = self.evaluation_fixture()
+        inventory = self.training_inventory_fixture()
+        before = (inventory / "train.sql3").read_bytes()
+        report = evaluate_content_matched_copy(*pair)["report"]
+        support = stored_train_support(inventory, report)
+        self.assertEqual(support["per_label"], {"A":50, "B":51, "C":0})
+        self.assertEqual(support["total_stored_rows"], 102)
+        self.assertEqual(support["out_of_space_stored_rows"], 1)
+        self.assertIsNone(support["original_documents"])
+        self.assertIsNone(support["actual_training_rows"])
+        self.assertFalse(support["model_consumption_verified"])
+        groups = {g["range"]: g for g in support["strata"]}
+        self.assertEqual(groups["1-50"]["support"], 1)
+        self.assertEqual(groups["51-100"]["support"], 1)
+        self.assertAlmostEqual(groups["1-50"]["macro_f1"]["value"], 2/3)
+        self.assertEqual(groups["51-100"]["macro_f1"]["value"], 0)
+        self.assertIsNone(groups["0"]["macro_f1"]["value"])
+        client = create_app(self.snapshot(), evaluation_copy=pair,
+                            train_inventory_copy=inventory).test_client()
+        self.assertEqual((inventory / "train.sql3").read_bytes(), before)
+        (inventory / "train.sql3").unlink()
+        html = client.get("/evaluation").get_data(as_text=True)
+        self.assertIn("Train 儲存列數分層", html)
+        self.assertIn("共 102 列", html)
+        self.assertIn("模型空間外 1 列", html)
+        self.assertIn("不是原始文件數", html)
+        self.assertNotIn("private train", html)
+        self.assertNotIn(str(inventory), html)
+
+    def test_train_inventory_wrong_label_order_and_incompatible_modes(self):
+        pair = self.evaluation_fixture()
+        inventory = self.training_inventory_fixture()
+        snapshot = self.snapshot()
+        (inventory / "TopicAnalysis_LabelList.txt").write_bytes(b"B\nA\nC\n")
+        with self.assertRaisesRegex(ValueError, "LabelList order mismatch"):
+            create_app(snapshot, evaluation_copy=pair, train_inventory_copy=inventory)
+        with self.assertRaisesRegex(ValueError, "single primary"):
+            create_app(snapshot, train_inventory_copy=inventory)
+        with self.assertRaisesRegex(ValueError, "single primary"):
+            create_app(snapshot, evaluation_copy=pair, comparison_copies=[pair],
+                       train_inventory_copy=inventory)
+
+    def test_train_inventory_cli_opt_in_and_default_absence(self):
+        snapshot = self.snapshot()
+        pair = self.evaluation_fixture()
+        html = create_app(snapshot, evaluation_copy=pair).test_client().get("/evaluation").get_data(as_text=True)
+        self.assertNotIn("Train 儲存列數分層", html)
+        with patch("BertScript.training_dashboard.create_app") as factory:
+            main(["serve", "--snapshot", str(snapshot), "--evaluation-copy", "a", "b",
+                  "--train-inventory-copy", "c"])
+            factory.assert_called_once_with(str(snapshot), evaluation_copy=["a","b"],
+                                            train_inventory_copy="c")
+        with self.assertRaises(SystemExit):
+            main(["serve", "--snapshot", str(snapshot), "--train-inventory-copy", "c"])
+
     def test_cli_build_and_fixed_loopback_serve(self):
         self.receipt()
         output = io.StringIO()

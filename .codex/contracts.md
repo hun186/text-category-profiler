@@ -241,3 +241,7 @@
 ### BL-003 offline split prediction v4 candidate
 
 `BertScript.split_prediction` explicitly selects a private fresh offline copy and trusted local checkpoint. V4 extends v3 with header-digest-bound `source_split`; reader retains v1–v3, and copy evaluation rejects a mismatching split. This is a declaration, not authentic provenance. Fixed `test_results.tsv` and unique evidence JSONL inside each split copy; refuse existing outputs; no Stage 3 handoff or raw-text logs. CPU top-1, known local files only, no model execution claims from fixtures.
+
+### BL-003 stored Train support candidate
+
+Optional single Test evaluation accepts a separate authorized quiescent Train copy (`train.sql3`, exact ordered `TopicAnalysis_LabelList.txt`). Count stored rows using existing read-only inventory; missing label is zero in that complete copy, absent inventory is unknown. Descriptive strata reuse full evaluation confusion metrics, no document count or optimizer exposure claims; external labels counted separately. No multi-model/cross-split sharing, source rescan, raw text or writeback.

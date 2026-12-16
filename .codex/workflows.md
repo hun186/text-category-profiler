@@ -293,3 +293,5 @@ From repository root: `python -m unittest -v tests.test_training_evaluation`. Pu
 ### BL-003 offline split prediction candidate
 
 `python -m BertScript.split_prediction --directory <fresh-private-copy> --split train --checkpoint <trusted-local-checkpoint-N> --model-type PytorchMMBERT --max-length 256` (explicit operator invocation only; not run against real models during development). Use separate fresh copy per split with fixed `train.sql3`/`dev.sql3`/`test.sql3` and `TopicAnalysis_LabelList.txt`. `python -m unittest tests.test_split_prediction tests.test_prediction_source tests.test_prediction_model_identity tests.test_prediction_evidence_reader tests.test_training_dashboard`; fixtures do not validate real runtime. Existing Test stage unchanged.
+
+BL-003 slice 24 candidate: add `--train-inventory-copy <offline-train-directory>` to the existing dashboard `serve --snapshot ... --evaluation-copy DIRECTORY EVIDENCE` only. Tests: `python -m unittest tests.test_training_dashboard tests.test_training_evaluation`. Counts are stored rows, not documents or actual training exposure.
