@@ -135,3 +135,5 @@
 - 第二十三批候選：獨立離線 Train/Dev/Test CPU 推論入口，固定 split.sql3、LabelList 與受信本地 checkpoint，v4 header 綁定 producer split 聲明，完整讀回核對；保留既有 Test/Stage 3、拒絕覆寫、限定 100000 rows/64 MiB input。真實模型、Windows/H100、正式資料與部署驗收待完成。
 
 - 第二十四批候選：單組 Test 評估明確選取離線 Train 副本及相同 ordered LabelList；逐類別實際儲存列數與 0/1–50/51–100/101–200/201–500/501–1000/1001+ 分層 Macro/Weighted F1；模型空間外列另外統計，不推測文件數、實際入訓或模型血緣。多模型與跨 split 模式暫不共用單一 Train inventory。
+
+- 第二十五批候選：單 Test 評估明確選取完整離線 Training Receipt，核對 Catalog receipt digest、正常返回、完整 observed Manifest 與 ordered labels；Train/Dev prepared rows、獨立 F1 分層、訓練/推論 max_length 差異；不宣稱因果血緣或實際入訓，可與 stored rows 並列。

@@ -405,6 +405,80 @@ class TrainingDashboardTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             main(["serve", "--snapshot", str(snapshot), "--train-inventory-copy", "c"])
 
+    def matched_prepared_fixture(self):
+        output = self.root / "prepared-model"
+        output.mkdir()
+        labels = output / "TopicAnalysis_LabelList.txt"
+        labels.write_bytes(b"A\nB\nC\n")
+        checkpoint = output / "checkpoint-3"
+
+        def train():
+            checkpoint.mkdir()
+            (checkpoint / "model.safetensors").write_bytes(b"fixture")
+            (checkpoint / "tokenizer.json").write_bytes(b"fixture tokenizer")
+            (checkpoint / "config.json").write_text(
+                json.dumps({"id2label": {"0":"A", "1":"B", "2":"C"}}), encoding="utf-8")
+        prepared = build_training_receipt(labels=["A","B","C"],
+            train_rows=[{"labels":0}]*50 + [{"labels":1}]*51,
+            dev_rows=[{"labels":1}], model_type="PytorchMMBERT", max_length=128,
+            batch_size=12, epochs=3, evaluation_strategy="steps", save_only_model=True)
+        receipt = run_training_with_receipt(SimpleNamespace(train=train,
+            state=SimpleNamespace(global_step=3)), self.logs, prepared, output_dir=output)
+        manifest = capture_model_manifest(checkpoint, model_type="PytorchMMBERT", label_path=labels)
+        return receipt, self.evaluation_fixture(manifest)
+
+    def test_prepared_receipt_strata_and_stored_rows_coexist(self):
+        from BertScript.training_catalog_snapshot import TrainingCatalogSnapshot
+        from BertScript.training_prepared_support import prepared_support
+        from BertScript.evaluation_content_matched import evaluate_content_matched_copy
+        receipt, pair = self.matched_prepared_fixture()
+        snapshot = self.snapshot()
+        support = prepared_support(receipt, TrainingCatalogSnapshot.open(snapshot),
+                                   evaluate_content_matched_copy(*pair))
+        self.assertEqual(support["train_per_label"], {"A":50,"B":51,"C":0})
+        self.assertEqual(support["dev_per_label"], {"A":0,"B":1,"C":0})
+        self.assertEqual(support["train_total"], 101)
+        self.assertFalse(support["training_lineage_verified"])
+        self.assertFalse(support["optimizer_exposure_verified"])
+        self.assertIsNone(support["actual_training_rows"])
+        groups = {g["range"]:g for g in support["strata"]}
+        self.assertAlmostEqual(groups["1-50"]["macro_f1"]["value"], 2/3)
+        self.assertEqual(groups["51-100"]["macro_f1"]["value"], 0)
+        client = create_app(snapshot, evaluation_copy=pair,
+            train_inventory_copy=self.training_inventory_fixture(),
+            training_receipt_copy=receipt).test_client()
+        receipt.unlink()
+        html = client.get("/evaluation").get_data(as_text=True)
+        for expected in ("Training Receipt 準備列數分層", "Train 準備 101 列",
+                         "Dev 準備 1 列", "Train 儲存列數分層", "長度設定不同"):
+            self.assertIn(expected, html)
+        self.assertNotIn(str(self.root), html)
+
+    def test_prepared_receipt_rejects_unmatched_snapshot_or_manifest(self):
+        empty = self.snapshot()
+        receipt, pair = self.matched_prepared_fixture()
+        with self.assertRaisesRegex(ValueError, "not matched to catalog"):
+            create_app(empty, evaluation_copy=pair, training_receipt_copy=receipt)
+        unrelated = self.evaluation_fixture(name="legacy")
+        snapshot = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "matching observed manifest"):
+            create_app(snapshot, evaluation_copy=unrelated, training_receipt_copy=receipt)
+        with self.assertRaisesRegex(ValueError, "single primary"):
+            create_app(snapshot, training_receipt_copy=receipt)
+        with self.assertRaisesRegex(ValueError, "single primary"):
+            create_app(snapshot, evaluation_copy=pair, comparison_copies=[unrelated],
+                       training_receipt_copy=receipt)
+
+    def test_prepared_receipt_cli_opt_in(self):
+        snapshot = self.snapshot()
+        with patch("BertScript.training_dashboard.create_app") as factory:
+            main(["serve", "--snapshot", str(snapshot), "--evaluation-copy", "a", "b",
+                  "--training-receipt-copy", "c"])
+            factory.assert_called_once_with(str(snapshot), evaluation_copy=["a","b"],
+                                            training_receipt_copy="c")
+        with self.assertRaises(SystemExit):
+            main(["serve", "--snapshot", str(snapshot), "--training-receipt-copy", "c"])
+
     def test_cli_build_and_fixed_loopback_serve(self):
         self.receipt()
         output = io.StringIO()

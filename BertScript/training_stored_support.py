@@ -31,6 +31,15 @@ def stored_train_support(directory, report):
     counts = {item["label"]: item["stored_rows"] for item in inventory["labels"]}
     space = set(labels)
     outside = sum(n for label, n in counts.items() if label not in space)
+    per_label, strata = group_support(report, counts)
+    return {"basis": "OFFLINE_TRAIN_STORED_ROWS", "total_stored_rows": inventory["total_stored_rows"],
+            "out_of_space_stored_rows": outside, "per_label": per_label, "strata": strata,
+            "original_documents": None, "actual_training_rows": None,
+            "model_consumption_verified": False}
+
+
+def group_support(report, counts):
+    """Descriptive F1 strata using the complete evaluation confusion metrics."""
     ranges = [("0", 0, 0)]
     lower = 1
     for upper in BOUNDS:
@@ -55,7 +64,4 @@ def stored_train_support(directory, report):
                        "tp": sum(row["tp"] for row in group),
                        "fp": sum(row["fp"] for row in group),
                        "fn": sum(row["fn"] for row in group)})
-    return {"basis": "OFFLINE_TRAIN_STORED_ROWS", "total_stored_rows": inventory["total_stored_rows"],
-            "out_of_space_stored_rows": outside, "per_label": per_label, "strata": strata,
-            "original_documents": None, "actual_training_rows": None,
-            "model_consumption_verified": False}
+    return per_label, strata
