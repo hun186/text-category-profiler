@@ -145,3 +145,5 @@
 - 第 28 批候選：獨立資料集統計 Web 頁面，明確離線 pair、啟動驗證、逐階段及 SQL 差異分頁、無自動訓練關聯；#479 已正式合併；候選需完整 exact-head CI 與正式審查。
 
 - 第 29 批候選：離線 SQL ordered logical label/text SHA-256，逐列串流、UTF-8 長度框架、保留順序與重複；相同數量但換文／重排判為不同。先完成獨立核心，不修改 Stage 1/2 產製或正式資料；後續加入產製證據和讀取關聯。
+
+- 第 30 批候選：#481 已合併，將三組離線內容指紋與同一 Stage 1 count receipt 明確連結；只從 count match 或零列缺檔建立 baseline，核對同一 count run/digest、逐 split 筆數與 ordered content；缺檔不等於實際空 DB。無正式來源／訓練血緣宣稱，待完整 CI／Review。

@@ -265,3 +265,7 @@ Optional explicit --dataset-count-copy DIRECTORY EVIDENCE; startup validation an
 ### BL-003 ordered content fingerprint candidate
 
 Algorithm sha256-ordered-label-text-utf8-v1: SHA-256 domain TCP:ordered-label-text:utf8:v1 plus NUL, then each ordered literal label/text field as unsigned 64-bit big-endian UTF-8 byte length and bytes. SQLite rowid ascending defines order, numerical rowid not hashed; exact Unicode, duplicates and empty text retained. Independent offline copy only, fixed split names, read-only immutable SQLite, sidecar/hardlink/WorkPool guards, schema checks and before/after stat. 4096 label and 16 MiB text UTF-8 limits. Not the existing prediction-source digest, physical file hash or authenticated lineage; no per-row hash/text exported. CLI validation errors return 2 with a fixed sanitized stderr message and no JSON; no exception chain with private SQLite decoding payload.
+
+### BL-003 offline count-bound content baseline candidate
+
+Explicit private copy + canonical Stage 1 count receipt; capture only COUNT_MATCH or ZERO_EXPECTED_ABSENT per split. Canonical sealed baseline stdout (16 KiB reader cap), exact ordered split fields, checksum, same count run and receipt digest on comparison; before/after file state checks. Present-empty vs zero-expected-absent remain distinct; all_three_content_match requires three actual matches and count matches. Baseline is an operator-selected observation, not authenticated Stage 1 content provenance or model consumption. No default Stage 1/2 behavior change or file write.
