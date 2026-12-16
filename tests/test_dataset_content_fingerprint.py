@@ -130,7 +130,9 @@ class DatasetContentFingerprintTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(bad / "train.sql3")) as db:
             with db:
                 db.execute("UPDATE sampleSrc SET text=CAST(? AS TEXT)",
-                           (b"PRIVATE_PAYLOAD\\xff",))
+                           (b"PRIVATE_PAYLOAD" + bytes([255]),))
+                self.assertEqual(db.execute("SELECT hex(CAST(text AS BLOB)) FROM sampleSrc").fetchone()[0],
+                                 "505249564154455F5041594C4F4144FF")
         try:
             fingerprint_dataset_copy(bad, split="train")
         except ValueError:
