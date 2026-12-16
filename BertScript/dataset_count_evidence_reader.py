@@ -12,6 +12,7 @@ import re
 from BertScript.evaluation_dataset_inventory import inspect_legacy_dataset_copy, _copy_state
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
+from DatasetConverter.core.dataset_count_evidence import _valid as _v1_valid_label
 
 MAX_BYTES = 64 * 1024 * 1024
 MAX_LABELS = 100_000
@@ -29,9 +30,10 @@ def _integer(value):
 
 
 def _label(value):
-    return (isinstance(value, str) and bool(value) and value.strip() == value
-            and len(value.encode("utf-8")) <= 4096
-            and not any(ord(c) < 32 or ord(c) == 127 for c in value))
+    # The v1 producer allows nonblank strings up to 4096 characters.
+    # Keep the receipt unchanged; SQLite inventory has its own stricter
+    # contract, which must not be mistaken for a receipt schema restriction.
+    return _v1_valid_label(value)
 
 
 def _counts(row):

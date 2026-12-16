@@ -9,7 +9,14 @@ import unittest
 from BertScript.dataset_count_evidence_reader import (
     read_dataset_count_evidence, reconcile_dataset_count_copy,
 )
-from DatasetConverter.core.dataset_count_evidence import publish_dataset_count_evidence
+from DatasetConverter.core.dataset_count_evidence import (
+    DatasetCountEvidence, publish_dataset_count_evidence,
+)
+
+try:
+    import pandas as pd
+except ModuleNotFoundError:
+    pd = None
 
 
 def observation(labels):
@@ -102,6 +109,46 @@ class DatasetCountReaderTests(unittest.TestCase):
                 path.write_bytes((json.dumps(record,sort_keys=True,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii"))
                 with self.assertRaises(ValueError):
                     read_dataset_count_evidence(path)
+
+    @unittest.skipIf(pd is None, "pandas is not installed")
+    def test_real_v1_producer_label_contract_roundtrip(self):
+        labels = [" A ", "漢" * 2000, "X\tY", "字" * 4096]
+        frame = pd.DataFrame({"OutLabel": labels, "file": ["private/source"] * len(labels)})
+        empty = frame.iloc[:0]
+        producer = DatasetCountEvidence()
+        for name, value in {
+            "regular_before_dedup": frame, "regular_after_dedup": frame,
+            "train_source": frame, "train_output": frame, "dev": empty,
+            "test_regular": empty, "test_fixed": empty, "test_es": empty,
+            "test_output": empty,
+        }.items():
+            producer.observe(name, value)
+        expected = producer.finish()
+        path = publish_dataset_count_evidence(self.root, expected)
+        receipt = read_dataset_count_evidence(path)
+        self.assertEqual(receipt["observations"], expected["observations"])
+        self.assertEqual([r["label"] for r in receipt["observations"]["train_output"]["per_label"]],
+                         sorted(labels))
+        # SQL inventory remains stricter; receipt validity is not SQL validity.
+        self.db("train", labels)
+        with self.assertRaisesRegex(ValueError, "invalid stored label"):
+            reconcile_dataset_count_copy(self.root, path)
+        self.assertEqual(read_dataset_count_evidence(path), receipt)
+
+    @unittest.skipIf(pd is None, "pandas is not installed")
+    def test_v1_invalid_labels_still_rejected(self):
+        for label in ("", " \t", "A" * 4097, 3, None):
+            with self.subTest(label_type=type(label).__name__):
+                frame = pd.DataFrame({"OutLabel": [label], "file": ["private/source"]})
+                with self.assertRaises(ValueError):
+                    DatasetCountEvidence().observe("train_source", frame)
+        record = json.loads(self.path.read_bytes())
+        record.pop("receipt_sha256")
+        for label in ("", " \t", "A" * 4097, 3, None):
+            record["observations"]["dev"]["per_label"][0]["label"] = label
+            path = publish_dataset_count_evidence(self.root, record)
+            with self.assertRaises(ValueError):
+                read_dataset_count_evidence(path)
 
     def test_tamper_and_sqlite_sidecars_fail_closed(self):
         self.db("train", ["A","B","A","B"])
