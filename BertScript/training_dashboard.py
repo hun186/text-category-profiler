@@ -10,6 +10,7 @@ import re
 from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
+from BertScript.training_prepared_support import prepared_support
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -123,8 +124,15 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 <div class="scroll"><table><thead><tr><th>Train 儲存列數區間</th><th>類別數</th><th>有評估支持類別</th><th>評估 Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
 {% for group in train_support.strata %}<tr><td>{{ group.range }}</td><td>{{ group.label_count }}</td><td>{{ group.supported_labels }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro_f1.value) }}</td><td>{{ percent(group.weighted_f1.value) }}</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}
-<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th>{% if train_support %}<th>Train 儲存列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.label }}</td>{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 9 if train_support else 8 }}">無此頁資料</td></tr>{% endfor %}
+{% if prepared %}
+<h2>Training Receipt 準備列數分層</h2>
+<p>明確選定批次 <a href="{{ url_for('run_detail',run_id=prepared.run_id) }}">{{ prepared.run_id }}</a>，紀錄指紋 <code>{{ prepared.receipt_sha256 }}</code>。已核對 Catalog 與完整觀測模型 Manifest；非因果血緣證明。</p>
+<p>Train 準備 {{ prepared.train_total }} 列；Dev 準備 {{ prepared.dev_total }} 列。訓練 max_length {{ prepared.train_max_length }}；推論 max_length {{ prepared.prediction_max_length }}。{% if prepared.train_max_length != prepared.prediction_max_length %}長度設定不同。{% endif %}非實際 optimizer 曝露或原始文件數。</p>
+<div class="scroll"><table><thead><tr><th>Train 準備列數區間</th><th>類別數</th><th>有評估支持類別</th><th>評估 Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
+{% for group in prepared.strata %}<tr><td>{{ group.range }}</td><td>{{ group.label_count }}</td><td>{{ group.supported_labels }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro_f1.value) }}</td><td>{{ percent(group.weighted_f1.value) }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th>{% if train_support %}<th>Train 儲存列數</th>{% endif %}{% if prepared %}<th>Train 準備列數</th><th>Dev 準備列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.label }}</td>{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}{% if prepared %}<td>{{ prepared.train_per_label[row.label] }}</td><td>{{ prepared.dev_per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 8 + (1 if train_support else 0) + (2 if prepared else 0) }}">無此頁資料</td></tr>{% endfor %}
 </tbody></table></div>
 <nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous,run=selected_run) }}">上一頁</a>{% endif %}
 <span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
@@ -263,7 +271,7 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
@@ -278,6 +286,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         raise ValueError("split diagnostics require Test primary and no comparison copies")
     if train_inventory_copy is not None and (evaluation_copy is None or comparison_copies or split_copies):
         raise ValueError("Train inventory requires a single primary evaluation")
+    if training_receipt_copy is not None and (evaluation_copy is None or comparison_copies or split_copies):
+        raise ValueError("Training receipt requires a single primary evaluation")
     seen_splits = {"test"}
     for split, _, _ in split_copies:
         if split not in ("train", "dev") or split in seen_splits:
@@ -298,6 +308,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
     primary_run = next(iter(evaluations), None)
     train_support = (stored_train_support(train_inventory_copy, evaluations[primary_run]["report"])
                      if train_inventory_copy is not None else None)
+    prepared = (prepared_support(training_receipt_copy, catalog, evaluations[primary_run])
+                if training_receipt_copy is not None else None)
     cross_split_available = bool(split_copies)
     comparison_available = len(evaluations) > 1 and not cross_split_available
     cross_diagnostics = _cross_split_diagnostics(evaluations) if cross_split_available else None
@@ -400,7 +412,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
                    ("Coverage", report["coverage"]))
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
-            metrics=metrics, percent=_percent, selected_run=selected_run, train_support=train_support,
+            metrics=metrics, percent=_percent, selected_run=selected_run, train_support=train_support, prepared=prepared,
             comparison_available=comparison_available, cross_split_available=cross_split_available,
             rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
@@ -444,6 +456,7 @@ def main(argv=None):
     serve.add_argument("--split-copy", nargs=3, action="append", default=[],
                        metavar=("SPLIT", "DIRECTORY", "EVIDENCE"), help="Explicit train/dev offline copy")
     serve.add_argument("--train-inventory-copy", help="Explicit offline Train copy for single Test evaluation")
+    serve.add_argument("--training-receipt-copy", help="Explicit matched offline training receipt for single Test evaluation")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -458,7 +471,11 @@ def main(argv=None):
         parser.error("--split-copy requires Test primary, unique train/dev and no --compare-copy")
     if args.train_inventory_copy is not None and (not args.evaluation_copy or args.compare_copy or args.split_copy):
         parser.error("--train-inventory-copy requires a single --evaluation-copy")
+    if args.training_receipt_copy is not None and (not args.evaluation_copy or args.compare_copy or args.split_copy):
+        parser.error("--training-receipt-copy requires a single --evaluation-copy")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.training_receipt_copy is not None:
+        options["training_receipt_copy"] = args.training_receipt_copy
     if args.train_inventory_copy is not None:
         options["train_inventory_copy"] = args.train_inventory_copy
     if args.split_copy:

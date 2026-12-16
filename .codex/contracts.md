@@ -245,3 +245,7 @@
 ### BL-003 stored Train support candidate
 
 Optional single Test evaluation accepts a separate authorized quiescent Train copy (`train.sql3`, exact ordered `TopicAnalysis_LabelList.txt`). Count stored rows using existing read-only inventory; missing label is zero in that complete copy, absent inventory is unknown. Descriptive strata reuse full evaluation confusion metrics, no document count or optimizer exposure claims; external labels counted separately. No multi-model/cross-split sharing, source rescan, raw text or writeback.
+
+### BL-003 prepared support candidate
+
+Explicit single Test evaluation receipt copy must be internally valid, normal-returned, match catalog run/digest and complete observed model manifest plus exact ordered labels. Show Train/Dev prepared counts and independent Train prepared-row F1 strata; optional stored-row inventory remains distinct. No causal lineage, document counts, optimizer exposure, implicit receipt selection or source rescans. No snapshot schema change.
