@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import sqlite3
 import struct
+import sys
 
 from BertScript.evaluation_dataset_inventory import (
     SPLIT_FILES, MAX_LABEL_BYTES, _copy_state,
@@ -36,8 +37,8 @@ def fingerprint_rows(rows):
         try:
             label_bytes = label.encode("utf-8")
             text_bytes = text.encode("utf-8")
-        except UnicodeError as exc:
-            raise ValueError("invalid fingerprint UTF-8") from exc
+        except UnicodeError:
+            raise ValueError("invalid fingerprint UTF-8") from None
         if len(label_bytes) > MAX_LABEL_BYTES or len(text_bytes) > MAX_TEXT_BYTES:
             raise ValueError("fingerprint field exceeds byte limit")
         digest.update(struct.pack(">Q", len(label_bytes)))
@@ -84,8 +85,10 @@ def fingerprint_dataset_copy(directory, *, split):
             result = fingerprint_rows(cursor)
         if _copy_state(path) != before:
             raise ValueError("dataset copy changed during fingerprint")
-    except (OSError, sqlite3.Error, RuntimeError, UnicodeError) as exc:
-        raise ValueError("offline fingerprint copy unreadable") from exc
+    except (OSError, sqlite3.Error, RuntimeError, UnicodeError):
+        # SQLite decoding errors may contain private field bytes. Do not
+        # expose underlying exception messages in a public traceback.
+        raise ValueError("offline fingerprint copy unreadable") from None
     return dict(result, schema_version=1, split=split,
                 scope="OFFLINE_ORDERED_LOGICAL_ROWS",
                 source_identity_verified=False, model_consumption_verified=False,
@@ -117,9 +120,15 @@ def main(argv=None):
     parser.add_argument("--split", choices=tuple(SPLIT_FILES), required=True)
     parser.add_argument("--reference-directory")
     args = parser.parse_args(argv)
-    result = (fingerprint_dataset_copy(args.directory, split=args.split)
-              if args.reference_directory is None else compare_dataset_copies(
-                  args.reference_directory, args.directory, split=args.split))
+    try:
+        result = (fingerprint_dataset_copy(args.directory, split=args.split)
+                  if args.reference_directory is None else compare_dataset_copies(
+                      args.reference_directory, args.directory, split=args.split))
+    except (ValueError, OSError, sqlite3.Error, RuntimeError, UnicodeError):
+        # Do not print arbitrary exception text or paths even if a lower
+        # layer changes its error handling. No partial success JSON.
+        print("ERROR: offline dataset fingerprint validation failed", file=sys.stderr)
+        return 2
     print(json.dumps(result, sort_keys=True, ensure_ascii=True, allow_nan=False))
     return 1 if result.get("status") == "ORDERED_CONTENT_MISMATCH" else 0
 

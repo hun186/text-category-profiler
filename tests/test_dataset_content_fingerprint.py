@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import sqlite3
 import struct
+import subprocess
+import sys
+import traceback
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -121,6 +124,46 @@ class DatasetContentFingerprintTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["status"],"ORDERED_CONTENT_MISMATCH")
         self.assertNotIn("PRIVATE_INPUT",out.getvalue())
         self.assertNotIn(str(self.root),out.getvalue())
+
+    def test_malformed_sqlite_text_has_no_payload_in_cli_or_public_traceback(self):
+        bad = self.db("private_directory", [("A", "ok")])
+        with contextlib.closing(sqlite3.connect(bad / "train.sql3")) as db:
+            with db:
+                db.execute("UPDATE sampleSrc SET text=CAST(? AS TEXT)",
+                           (b"PRIVATE_PAYLOAD\\xff",))
+        try:
+            fingerprint_dataset_copy(bad, split="train")
+        except ValueError:
+            trace = traceback.format_exc()
+            self.assertNotIn("PRIVATE_PAYLOAD", trace)
+            self.assertIn("offline fingerprint copy unreadable", trace)
+        else:
+            self.fail("malformed UTF-8 accepted")
+        good = self.db("good", [("A", "ok")])
+        for args in ([ "--directory", str(bad), "--split", "train"],
+                     ["--directory", str(good), "--split", "train", "--reference-directory", str(bad)],
+                     ["--directory", str(self.root / "private_missing"), "--split", "train"]):
+            with self.subTest(args=args):
+                completed = subprocess.run(
+                    [sys.executable, "-m", "BertScript.dataset_content_fingerprint", *args],
+                    capture_output=True, text=True, check=False,
+                    cwd=Path(__file__).resolve().parents[1])
+                self.assertEqual(completed.returncode, 2)
+                self.assertEqual(completed.stdout, "")
+                self.assertEqual(completed.stderr.strip(),
+                    "ERROR: offline dataset fingerprint validation failed")
+                self.assertNotIn("PRIVATE_PAYLOAD", completed.stderr)
+                self.assertNotIn(str(self.root), completed.stderr)
+
+    def test_cli_masks_underlying_error_text_and_no_partial_json(self):
+        with patch("BertScript.dataset_content_fingerprint.fingerprint_dataset_copy",
+                   side_effect=sqlite3.OperationalError("PRIVATE_PAYLOAD")):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                code = main(["--directory", "private_directory", "--split", "train"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(err.getvalue().strip(),
+                         "ERROR: offline dataset fingerprint validation failed")
 
     def test_streaming_many_rows_deterministic_without_materialization(self):
         result = fingerprint_rows(("A", str(i)) for i in range(100_000))
