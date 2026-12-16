@@ -99,7 +99,7 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px so
 code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 </style></head><body>
 <h1>模型效能評估：{{ report.split|upper }}</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>
-<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。所有輸入摘要與預測 TSV 已核對。
+<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。{% if evidence.captured_source_split_matches %}已核對 v4 證據內的來源 Split 聲明。{% endif %}所有輸入摘要與預測 TSV 已核對。
 不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>
 <p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
 <p>證據範圍：{{ evidence.scope }} ｜ 來源列綁定：{{ '有' if evidence.captured_source_rows_match else '未知' }}</p>

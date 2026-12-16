@@ -1,0 +1,134 @@
+"""Explicit, private offline split prediction; never a WorkPool stage.
+
+The operator supplies an independent quiescent copy and a trusted local
+checkpoint. The split header is a producer declaration, not authentication.
+Default legacy classifier entrypoints and handoff remain unchanged.
+"""
+import argparse
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+
+from BertScript.evaluation_content_matched import (
+    MAX_ROWS, MAX_TEXT_BYTES, MAX_LABEL_SQL_BYTES, evaluate_content_matched_copy,
+)
+from BertScript.evaluation_dataset_inventory import _copy_state, _readonly_uri
+from BertScript.evaluation_legacy_results import _regular_copy_state
+from BertScript.evaluation_snapshot import MODEL_TYPES
+from BertScript.prediction_evidence import _record, publish_prediction_evidence
+from BertScript.prediction_model_identity import capture_model_manifest
+from BertScript.prediction_source import load_prediction_source
+
+MAX_INPUT_BYTES = 64 * 1024 * 1024
+PREDICTION_CHUNK = 128
+
+
+def _bound_source(database):
+    with closing(sqlite3.connect(_readonly_uri(database), uri=True, timeout=1)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        count, size, invalid = db.execute(
+            """SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))), 0),
+               COALESCE(SUM(CASE WHEN typeof(text) != 'text' OR typeof(OutLabel) != 'text'
+                 OR length(CAST(text AS BLOB)) > ? OR length(CAST(OutLabel AS BLOB)) > ?
+                 THEN 1 ELSE 0 END), 0) FROM sampleSrc""",
+            (MAX_TEXT_BYTES, MAX_LABEL_SQL_BYTES)).fetchone()
+    if not 0 < count <= MAX_ROWS or size > MAX_INPUT_BYTES or invalid:
+        raise ValueError("offline split exceeds row/byte limits or has invalid rows")
+
+
+def _local_predictor(checkpoint, max_length):
+    # Lazy runtime: no model imports for help or offline regression tests.
+    from BertScript.classifier_stage import configure_pytorch_transformers_backend
+    configure_pytorch_transformers_backend()
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
+    model = AutoModelForSequenceClassification.from_pretrained(
+        str(checkpoint), local_files_only=True, trust_remote_code=False)
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(checkpoint), local_files_only=True, trust_remote_code=False)
+    classifier = pipeline("text-classification", model=model, tokenizer=tokenizer,
+                          device=-1, batch_size=8, truncation=True, max_length=max_length)
+    return classifier
+
+
+def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
+                       predictor_factory=_local_predictor):
+    """Generate one new evidence pair in an explicitly selected offline copy.
+
+    Refuse existing results rather than replace them. Only top-1 CPU inference;
+    a successful pair is independently content-matched before return.
+    Not a hostile filesystem sandbox; use a private quiescent directory.
+    """
+    if split not in ("train", "dev", "test") or model_type not in MODEL_TYPES:
+        raise ValueError("invalid split or model type")
+    if type(max_length) is not int or not 1 <= max_length <= 4096:
+        raise ValueError("invalid max_length")
+    root, checkpoint = Path(directory), Path(checkpoint)
+    if root.is_symlink() or not root.is_dir() or checkpoint.is_symlink():
+        raise ValueError("independent offline directory and local checkpoint required")
+    database = root / (split + ".sql3")
+    labels = root / "TopicAnalysis_LabelList.txt"
+    tsv = root / "test_results.tsv"
+    if tsv.exists() or tsv.is_symlink() or any(root.glob("prediction-evidence-*")):
+        raise FileExistsError("offline result already exists; use a fresh copy")
+    before = _copy_state(database), _regular_copy_state(labels)
+    _bound_source(database)
+    inputs, rows, digest = load_prediction_source(database)
+    if (len(inputs) > MAX_ROWS or sum(len(t.encode("utf-8")) for t in inputs) > MAX_INPUT_BYTES
+            or (_copy_state(database), _regular_copy_state(labels)) != before):
+        raise ValueError("offline source changed or exceeds limits")
+    manifest = capture_model_manifest(checkpoint, model_type=model_type, label_path=labels)
+    predict = predictor_factory(checkpoint.resolve(strict=True), max_length)
+    predictions = []
+    for start in range(0, len(inputs), PREDICTION_CHUNK):
+        chunk = inputs[start:start + PREDICTION_CHUNK]
+        result = predict(chunk)
+        if not isinstance(result, list) or len(result) != len(chunk):
+            raise ValueError("prediction chunk count mismatch")
+        for pos, (value, text) in enumerate(zip(result, chunk), start):
+            _record(pos, text, value, False)
+        predictions.extend(result)
+    if (capture_model_manifest(checkpoint, model_type=model_type, label_path=labels) != manifest
+            or (_copy_state(database), _regular_copy_state(labels)) != before):
+        raise ValueError("offline source or observed model changed")
+    owned_tsv = False
+    evidence = None
+    try:
+        with tsv.open("xb") as stream:
+            owned_tsv = True
+            for value in predictions:
+                stream.write(value["label"].encode("utf-8") + b"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        evidence = publish_prediction_evidence(
+            root, inputs=inputs, predictions=predictions, ranked=False,
+            result_path=tsv, max_length=max_length, source_rows=rows,
+            source_dataset_sha256=digest, model_manifest=manifest, source_split=split)
+        evaluate_content_matched_copy(root, evidence, split=split)
+        if (_copy_state(database), _regular_copy_state(labels)) != before:
+            raise ValueError("offline source changed during publication")
+        return evidence
+    except BaseException:
+        if evidence is not None:
+            evidence.unlink(missing_ok=True)
+        if owned_tsv:
+            tsv.unlink(missing_ok=True)
+        raise
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", required=True, help="Authorized fresh offline split copy")
+    parser.add_argument("--split", choices=("train", "dev", "test"), required=True)
+    parser.add_argument("--checkpoint", required=True, help="Trusted local checkpoint-N directory")
+    parser.add_argument("--model-type", choices=sorted(MODEL_TYPES), required=True)
+    parser.add_argument("--max-length", type=int, required=True)
+    args = parser.parse_args(argv)
+    evidence = predict_split_copy(args.directory, split=args.split, checkpoint=args.checkpoint,
+                                  model_type=args.model_type, max_length=args.max_length)
+    print(evidence.name)
+
+
+if __name__ == "__main__":
+    main()

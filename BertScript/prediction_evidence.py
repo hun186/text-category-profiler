@@ -49,7 +49,7 @@ def _record(position, text, result, ranked):
 
 def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                                 result_path, max_length, source_rows=None, source_dataset_sha256=None,
-                                model_manifest=None):
+                                model_manifest=None, source_split=None):
     """Write a unique complete JSONL after TSV success, never raw input text.
 
     Loaded positions are not DB identities. Within-call order is assumed.
@@ -64,8 +64,11 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
         raise ValueError("legacy result unavailable")
     if type(ranked) is not bool or type(max_length) is not int or max_length <= 0:
         raise ValueError("invalid capture configuration")
-    version = 3 if model_manifest is not None else (2 if source_rows is not None else 1)
-    if version == 3:
+    if source_split is not None and (source_split not in ("train", "dev", "test")
+                                     or model_manifest is None):
+        raise ValueError("split evidence requires a valid split and model manifest")
+    version = 4 if source_split is not None else (3 if model_manifest is not None else (2 if source_rows is not None else 1))
+    if version >= 3:
         if source_rows is None:
             raise ValueError("model manifest requires source rows")
         validate_model_manifest(model_manifest)
@@ -99,8 +102,10 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
             if version >= 2:
                 header["source_dataset_sha256"] = source_dataset_sha256
                 header["source_scope"] = "SQLITE_LOGICAL_LOAD_SNAPSHOT"
-            if version == 3:
+            if version >= 3:
                 header["model_manifest"] = model_manifest
+            if version == 4:
+                header["source_split"] = source_split
             header_bytes = _line(header)
             stream.write(header_bytes)
             with result_path.open("rb") as tsv:

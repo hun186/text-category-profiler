@@ -131,3 +131,5 @@
 - 沒有問題敘述、價值或完成條件的項目。
 - 已在外部 issue tracker 管理、且本檔不需作為工作路由的完整副本。
 - 當前任務範圍內本應完成、卻只為提早結束而延後的工作。
+
+- 第二十三批候選：獨立離線 Train/Dev/Test CPU 推論入口，固定 split.sql3、LabelList 與受信本地 checkpoint，v4 header 綁定 producer split 聲明，完整讀回核對；保留既有 Test/Stage 3、拒絕覆寫、限定 100000 rows/64 MiB input。真實模型、Windows/H100、正式資料與部署驗收待完成。

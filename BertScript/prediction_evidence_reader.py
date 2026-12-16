@@ -59,11 +59,13 @@ def _label(value):
 
 def _header(value, run_id):
     version = value.get("schema_version")
-    if type(version) is not int or version not in (1, 2, 3):
+    if type(version) is not int or version not in (1, 2, 3, 4):
         raise ValueError("unsupported evidence version")
     expected = _HEADER if version == 1 else _HEADER | {"source_dataset_sha256", "source_scope"}
-    if version == 3:
+    if version >= 3:
         expected = expected | {"model_manifest"}
+    if version == 4:
+        expected = expected | {"source_split"}
     if (set(value) != expected or value["type"] != "header"
             or value["run_id"] != run_id
             or value["position_scope"] != "LOADED_INPUT_ORDER"
@@ -77,8 +79,10 @@ def _header(value, run_id):
     if version >= 2 and (not _hash(value["source_dataset_sha256"])
                          or value["source_scope"] != "SQLITE_LOGICAL_LOAD_SNAPSHOT"):
         raise ValueError("invalid source header")
-    if version == 3:
+    if version >= 3:
         validate_model_manifest(value["model_manifest"])
+    if version == 4 and value["source_split"] not in ("train", "dev", "test"):
+        raise ValueError("invalid source split")
 
 
 def _validate_row(value, position, ranked, version=1):
@@ -192,7 +196,7 @@ def _inspect_copy(evidence_path, result_path, *, offset, limit, visit=None):
         raise ValueError("offline prediction evidence unreadable") from exc
     return {
         "schema_version": version, "run_id": run_id,
-        "status": "V1_ROWS_AND_TSV_CONSISTENT" if version == 1 else ("V2_SOURCE_ROWS_AND_TSV_CONSISTENT" if version == 2 else "V3_MODEL_MANIFEST_SOURCE_ROWS_AND_TSV_CONSISTENT"),
+        "status": "V1_ROWS_AND_TSV_CONSISTENT" if version == 1 else ("V2_SOURCE_ROWS_AND_TSV_CONSISTENT" if version == 2 else ("V3_MODEL_MANIFEST_SOURCE_ROWS_AND_TSV_CONSISTENT" if version == 3 else "V4_SPLIT_MODEL_MANIFEST_SOURCE_ROWS_AND_TSV_CONSISTENT")),
         "model_artifacts_verified": False,
         "row_count": count, "rows_sha256": rows_hash.hexdigest(),
         "legacy_tsv_sha256": tsv_hash.hexdigest(),

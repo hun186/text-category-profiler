@@ -101,7 +101,9 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
 
             result = _inspect_copy(evidence_path, root / "test_results.tsv",
                                    offset=0, limit=1, visit=visit)
-            if result["schema_version"] == 3 and (
+            if result["schema_version"] == 4 and result["header"]["source_split"] != split:
+                raise ValueError("captured source split mismatch")
+            if result["schema_version"] >= 3 and (
                     result["header"]["model_manifest"]["ordered_labels_sha256"] != _digest_json(labels)):
                 raise ValueError("captured model LabelList order mismatch")
             if source.fetchone() is not None or len(pairs) != total:
@@ -133,7 +135,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         "independent_test_verified": False,
         "header_digest_bound": result["header_digest_bound"],
         "captured_source_rows_match": result["schema_version"] >= 2,
-        "captured_model_label_order_matches": result["schema_version"] == 3,
+        "captured_model_label_order_matches": result["schema_version"] >= 3,
+        "captured_source_split_matches": result["schema_version"] == 4,
         "observed_model_manifest": result["header"].get("model_manifest"),
         "observed_max_length": result["header"]["max_length"],
         "split_provenance_verified": False,
