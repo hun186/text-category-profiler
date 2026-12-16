@@ -11,7 +11,7 @@ from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
 from BertScript.training_prepared_support import prepared_support
-from BertScript.dataset_count_dashboard import load_view, OBSERVATIONS, PAGE as DATASET_PAGE
+from BertScript.dataset_count_dashboard import load_view, load_content_view, OBSERVATIONS, PAGE as DATASET_PAGE
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -273,14 +273,20 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None, dataset_content_baseline=None):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
     catalog = TrainingCatalogSnapshot.open(snapshot_path)
     if dataset_count_copy is not None and (not isinstance(dataset_count_copy, (tuple, list)) or len(dataset_count_copy) != 2):
         raise ValueError("explicit dataset directory and evidence pair required")
-    dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
+    if dataset_content_baseline is not None and dataset_count_copy is None:
+        raise ValueError("content baseline requires explicit dataset count copy")
+    content_view = None
+    if dataset_content_baseline is not None:
+        dataset_view, content_view = load_content_view(*dataset_count_copy, dataset_content_baseline)
+    else:
+        dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
     # Explicit offline pairs only; all validate before any route is exposed.
     if (not isinstance(comparison_copies, (tuple, list))
             or len(comparison_copies) >= MAX_EVALUATIONS
@@ -464,7 +470,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             abort(400)
         differences_only = differences == "1"
         rows = difference_pages[stage] if differences_only else pages[stage]
-        return render_template_string(DATASET_PAGE, receipt=receipt, report=report,
+        return render_template_string(DATASET_PAGE, receipt=receipt, report=report, content=content_view,
             observations=OBSERVATIONS, names=dict(OBSERVATIONS), display=_display,
             stage=stage, sql_selected=sql_selected, sql_observed=sql_observed,
             differences_only=differences_only,
@@ -494,6 +500,7 @@ def main(argv=None):
     serve.add_argument("--training-receipt-copy", help="Explicit matched offline training receipt for single Test evaluation")
     serve.add_argument("--dataset-count-copy", nargs=2, metavar=("DIRECTORY", "EVIDENCE"),
                        help="Explicit offline Stage 1 receipt and SQL copies")
+    serve.add_argument("--dataset-content-baseline", help="Explicit baseline for the same offline Stage 1 receipt")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -510,7 +517,11 @@ def main(argv=None):
         parser.error("--train-inventory-copy requires a single --evaluation-copy")
     if args.training_receipt_copy is not None and (not args.evaluation_copy or args.compare_copy or args.split_copy):
         parser.error("--training-receipt-copy requires a single --evaluation-copy")
+    if args.dataset_content_baseline is not None and args.dataset_count_copy is None:
+        parser.error("--dataset-content-baseline requires --dataset-count-copy")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.dataset_content_baseline is not None:
+        options["dataset_content_baseline"] = args.dataset_content_baseline
     if args.dataset_count_copy is not None:
         options["dataset_count_copy"] = args.dataset_count_copy
     if args.training_receipt_copy is not None:
