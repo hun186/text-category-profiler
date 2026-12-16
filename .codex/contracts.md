@@ -258,6 +258,6 @@ Explicit single Test evaluation receipt copy must be internally valid, normal-re
 
 Read explicit offline canonical dataset-count-evidence v1 (64 MiB cap), validate checksum, schema, exact label conservation and bounded overlaps. Preserve the v1 producer label contract (nonblank string, at most 4096 characters, no trimming); separate SQLite inventory restrictions remain unchanged. Reconcile fixed train/dev/test SQLite copies using read-only inventory, report per-label differences and distinguish COUNT_MATCH, COUNT_MISMATCH, MISSING, ZERO_EXPECTED_ABSENT. Counts alone cannot prove content identity, source identity, lineage or independent test. No writing or source execution.
 
-### BL-003 dataset count dashboard draft
+### BL-003 dataset count dashboard candidate
 
 Optional explicit --dataset-count-copy DIRECTORY EVIDENCE; startup validation and cached aggregate observations, separate from model evaluation. Fixed GET/HEAD route, bounded pagination, inherited loopback/no-store/CSP, no source rescans or path inputs. SQL-only labels visible; missing SQL unknown, no source or content identity claims.

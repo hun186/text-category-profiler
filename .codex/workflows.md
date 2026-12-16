@@ -302,4 +302,4 @@ BL-003 slice 26 candidate: `--CaptureDatasetEvidence` on explicit Stage 1 invoca
 
 BL-003 slice 27 candidate: `read_dataset_count_evidence(path)` and `reconcile_dataset_count_copy(directory, evidence_path)` on authorized quiescent copies only. Test `python -m unittest tests.test_dataset_count_evidence_reader tests.test_dataset_count_evidence`. No Web route or content digest binding yet.
 
-Slice 28 stacked draft on fixed #479 replacement HEAD; do not merge or retarget until #479 formal gate and squash merge. `python -m BertScript.training_dashboard serve --snapshot SNAPSHOT --dataset-count-copy DIRECTORY EVIDENCE`; isolated tests `python -m unittest tests.test_dataset_count_dashboard`. No real runtime/browser claim.
+Slice 28 candidate #480: #479 formal gate and squash merge completed; incorporate main as additional parent, preserve draft history and retarget main; exact-head full CI and formal review required. `python -m BertScript.training_dashboard serve --snapshot SNAPSHOT --dataset-count-copy DIRECTORY EVIDENCE`; isolated tests `python -m unittest tests.test_dataset_count_dashboard`. No real runtime/browser claim.
