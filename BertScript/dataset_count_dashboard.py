@@ -36,11 +36,12 @@ td{overflow-wrap:anywhere}td.label{white-space:pre-wrap}.scroll{overflow-x:auto}
 {% for row in report.splits %}<tr><td>{{ row.split }}</td><td>{{ row.declared_rows }}</td><td>{{ display(row.stored_rows) }}</td><td>{{ row.status }}</td><td>{{ row.differences|length if row.stored_rows is not none else '未知' }}</td></tr>{% endfor %}</tbody></table>
 <h2>逐類別觀測與 SQL 差異</h2>
 <p>選擇觀測階段；SQL 差異僅對 Train 增廣後、Dev、完整 Test 顯示。缺少 SQL 時不推定為零。</p>
-<form method="get" action="{{ url_for('dataset_counts') }}"><label>階段 <select name="stage">{% for key,label in observations %}<option value="{{ key }}"{% if key==stage %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><button type="submit">查詢</button></form>
+<form method="get" action="{{ url_for('dataset_counts') }}"><label>階段 <select name="stage">{% for key,label in observations %}<option value="{{ key }}"{% if key==stage %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% if sql_selected %}<label><input type="checkbox" name="differences" value="1"{% if differences_only %} checked{% endif %}> 僅顯示已確認數量差異</label>{% endif %}<button type="submit">查詢</button></form>
+{% if differences_only and not sql_observed %}<p class="notice">SQL 副本不存在，不能確認逐類別差異。</p>{% endif %}
 <p>共 {{ total }} 個類別</p>
 <div class="scroll"><table><thead><tr><th>類別</th><th>證據列數</th><th>不同來源鍵</th><th>缺來源鍵列數</th>{% if sql_selected %}<th>SQL 列數</th><th>差異（SQL − 證據）</th>{% endif %}</tr></thead><tbody>
-{% for row in rows %}<tr><td class="label">{{ row.label }}</td><td>{{ row.rows }}</td><td>{{ row.keys }}</td><td>{{ row.missing }}</td>{% if sql_selected %}<td>{{ display(row.stored) }}</td><td>{{ display(row.delta) }}</td>{% endif %}</tr>{% else %}<tr><td colspan="{{ 6 if sql_selected else 4 }}">無此頁資料</td></tr>{% endfor %}</tbody></table></div>
-<nav>{% if previous is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=previous) }}">上一頁</a>{% endif %}<span>起始位置 {{ offset }} / {{ total }}</span>{% if next_offset is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=next_offset) }}">下一頁</a>{% endif %}</nav>
+{% for row in rows %}<tr><td class="label">{{ row.label }}</td><td>{{ row.rows }}</td><td>{{ row.source_key_count }}</td><td>{{ row.missing }}</td>{% if sql_selected %}<td>{{ display(row.stored) }}</td><td>{{ display(row.delta) }}</td>{% endif %}</tr>{% else %}<tr><td colspan="{{ 6 if sql_selected else 4 }}">無此頁資料</td></tr>{% endfor %}</tbody></table></div>
+<nav>{% if previous is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=previous,differences=1 if differences_only else none) }}">上一頁</a>{% endif %}<span>起始位置 {{ offset }} / {{ total }}</span>{% if next_offset is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=next_offset,differences=1 if differences_only else none) }}">下一頁</a>{% endif %}</nav>
 </body></html>"""
 
 
@@ -64,7 +65,7 @@ def load_view(directory, evidence_path):
             if comparison and comparison["stored_rows"] is not None:
                 stored = differences[label]["stored"] if label in differences else count
             rows.append({"label": label, "rows": count,
-                         "keys": row["distinct_source_keys"] if row else 0,
+                         "source_key_count": row["distinct_source_keys"] if row else 0,
                          "missing": row["rows_missing_source_key"] if row else 0,
                          "stored": stored, "delta": stored - count if stored is not None else None})
         pages[stage] = rows

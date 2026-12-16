@@ -446,7 +446,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
     def dataset_counts():
         if dataset_view is None:
             abort(404)
-        if set(request.args) - {"stage", "offset"} or any(
+        if set(request.args) - {"stage", "offset", "differences"} or any(
                 len(request.args.getlist(key)) != 1 for key in request.args):
             abort(400)
         stage = request.args.get("stage", "train_output")
@@ -455,10 +455,21 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         if stage not in pages or not re.fullmatch(r"[0-9]{1,7}", raw_offset):
             abort(400)
         offset = int(raw_offset)
+        sql_selected = stage in ("train_output", "dev", "test_output")
+        sql_observed = (sql_selected and next(r for r in report["splits"]
+            if r["split"] == {"train_output": "train", "dev": "dev", "test_output": "test"}[stage]
+            )["stored_rows"] is not None)
+        differences = request.args.get("differences")
+        if differences is not None and (differences != "1" or not sql_selected):
+            abort(400)
+        differences_only = differences == "1"
         rows = pages[stage]
+        if differences_only:
+            rows = [row for row in rows if row["delta"] is not None and row["delta"] != 0]
         return render_template_string(DATASET_PAGE, receipt=receipt, report=report,
             observations=OBSERVATIONS, names=dict(OBSERVATIONS), display=_display,
-            stage=stage, sql_selected=stage in ("train_output", "dev", "test_output"),
+            stage=stage, sql_selected=sql_selected, sql_observed=sql_observed,
+            differences_only=differences_only,
             total=len(rows), offset=offset, rows=rows[offset:offset+PAGE_SIZE],
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(rows) else None)

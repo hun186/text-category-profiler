@@ -58,6 +58,8 @@ class DatasetCountDashboardTests(unittest.TestCase):
             self.assertIn("ZERO_EXPECTED_ABSENT", html)
             self.assertIn("下一頁", html)
             self.assertIn("&lt;script&gt;", html)
+            self.assertIn('<td class="label">Label00</td><td>1</td><td>1</td><td>0</td><td>0</td><td>-1</td>', html)
+            self.assertNotIn("built-in method", html)
             self.assertNotIn("<script>", html)
             self.assertNotIn("private raw input", html)
             self.assertNotIn(str(self.root), html)
@@ -65,6 +67,20 @@ class DatasetCountDashboardTests(unittest.TestCase):
             self.assertIn("SQL_ONLY", second)
             self.assertIn("上一頁", second)
             self.assertIn("未知", client.get("/dataset-counts?stage=dev").get_data(as_text=True))
+
+    def test_confirmed_difference_filter_keeps_missing_sql_unknown(self):
+        client = create_app(self.snapshot, dataset_count_copy=(self.root, self.receipt)).test_client()
+        html = client.get("/dataset-counts?stage=train_output&differences=1").get_data(as_text=True)
+        self.assertIn("共 2 個類別", html)
+        self.assertIn("SQL_ONLY", html)
+        self.assertIn("Label00", html)
+        self.assertNotIn('class="label">Label01', html)
+        missing = client.get("/dataset-counts?stage=dev&differences=1").get_data(as_text=True)
+        self.assertIn("不能確認逐類別差異", missing)
+        self.assertNotIn("COUNT_MATCH", missing)
+        for query in ("stage=train_source&differences=1", "differences=0",
+                      "differences=1&differences=1"):
+            self.assertEqual(client.get("/dataset-counts?" + query).status_code, 400)
 
     def test_disabled_and_request_guards(self):
         self.assertEqual(create_app(self.snapshot).test_client().get("/dataset-counts").status_code, 404)
