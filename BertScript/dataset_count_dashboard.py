@@ -1,0 +1,71 @@
+"""Cached aggregate view of an explicitly selected offline Stage 1 receipt."""
+from BertScript.dataset_count_evidence_reader import (
+    read_dataset_count_evidence, reconcile_dataset_count_copy,
+)
+
+OBSERVATIONS = (
+    ("regular_before_dedup", "一般來源去重前"),
+    ("regular_after_dedup", "一般來源去重後"),
+    ("train_source", "Train 增廣前"), ("train_output", "Train 增廣後"),
+    ("dev", "Dev"), ("test_regular", "一般 Test"),
+    ("test_fixed", "固定 Test"), ("test_es", "ES Test"), ("test_output", "完整 Test"),
+)
+
+PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>資料集統計與核對</title><style>
+body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:1180px;color:#172335}
+table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left}
+td{overflow-wrap:anywhere}td.label{white-space:pre-wrap}.scroll{overflow-x:auto}
+.notice{background:#edf2f7;padding:12px}nav{display:flex;gap:16px}code{overflow-wrap:anywhere}
+</style></head><body>
+<p><a href="{{ url_for('overview') }}">返回訓練批次總覽</a></p>
+<h1>資料集統計與核對</h1>
+<p class="notice">操作者明確選定的離線 Stage 1 證據及 SQL 副本。來源識別鍵不是獨立文件 ID；數量一致不代表內容一致、訓練血緣或獨立測試已驗證。與其他評估批次不自動關聯。</p>
+<p>Run ID：<code>{{ receipt.run_id }}</code> ｜ SHA-256：<code>{{ receipt.receipt_sha256 }}</code></p>
+<p>移除重複列：{{ receipt.removed_duplicate_rows }}；新增增廣列：{{ receipt.augmented_rows }}</p>
+<h2>資料集觀測</h2><div class="scroll"><table><thead><tr><th>階段</th><th>列數</th><th>不同來源鍵</th><th>缺來源鍵列數</th></tr></thead><tbody>
+{% for name,label in observations %}{% set row=receipt.observations[name] %}<tr><td>{{ label }}</td><td>{{ row.rows }}</td><td>{{ row.distinct_source_keys }}</td><td>{{ row.rows_missing_source_key }}</td></tr>{% endfor %}
+</tbody></table></div>
+<h2>跨集合來源鍵重疊</h2><p>僅為完全相同的觀測識別鍵；零重疊不代表無洩漏。</p>
+<table><thead><tr><th>集合一</th><th>集合二</th><th>共享來源鍵</th></tr></thead><tbody>
+{% for row in receipt.source_key_overlaps %}<tr><td>{{ names[row.left] }}</td><td>{{ names[row.right] }}</td><td>{{ row.distinct_shared_keys }}</td></tr>{% endfor %}</tbody></table>
+<h2>SQL 輸出核對</h2>
+<p>{% if report.all_three_count_match %}三個實際 SQL 副本逐類別數量一致。{% else %}未達三個實際 SQL 副本全部數量一致。{% endif %}</p>
+<table><thead><tr><th>資料集</th><th>證據列數</th><th>SQL 列數</th><th>狀態</th><th>差異類別數</th></tr></thead><tbody>
+{% for row in report.splits %}<tr><td>{{ row.split }}</td><td>{{ row.declared_rows }}</td><td>{{ display(row.stored_rows) }}</td><td>{{ row.status }}</td><td>{{ row.differences|length if row.stored_rows is not none else '未知' }}</td></tr>{% endfor %}</tbody></table>
+<h2>逐類別觀測與 SQL 差異</h2>
+<p>選擇觀測階段；SQL 差異僅對 Train 增廣後、Dev、完整 Test 顯示。缺少 SQL 時不推定為零。</p>
+<form method="get" action="{{ url_for('dataset_counts') }}"><label>階段 <select name="stage">{% for key,label in observations %}<option value="{{ key }}"{% if key==stage %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><button type="submit">查詢</button></form>
+<p>共 {{ total }} 個類別</p>
+<div class="scroll"><table><thead><tr><th>類別</th><th>證據列數</th><th>不同來源鍵</th><th>缺來源鍵列數</th>{% if sql_selected %}<th>SQL 列數</th><th>差異（SQL − 證據）</th>{% endif %}</tr></thead><tbody>
+{% for row in rows %}<tr><td class="label">{{ row.label }}</td><td>{{ row.rows }}</td><td>{{ row.keys }}</td><td>{{ row.missing }}</td>{% if sql_selected %}<td>{{ display(row.stored) }}</td><td>{{ display(row.delta) }}</td>{% endif %}</tr>{% else %}<tr><td colspan="{{ 6 if sql_selected else 4 }}">無此頁資料</td></tr>{% endfor %}</tbody></table></div>
+<nav>{% if previous is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=previous) }}">上一頁</a>{% endif %}<span>起始位置 {{ offset }} / {{ total }}</span>{% if next_offset is not none %}<a href="{{ url_for('dataset_counts',stage=stage,offset=next_offset) }}">下一頁</a>{% endif %}</nav>
+</body></html>"""
+
+
+def load_view(directory, evidence_path):
+    """Validate once at startup; retain only bounded aggregate data."""
+    receipt = read_dataset_count_evidence(evidence_path)
+    report = reconcile_dataset_count_copy(directory, evidence_path)
+    if receipt["receipt_sha256"] != report["receipt_sha256"]:
+        raise ValueError("dataset evidence changed between read and reconciliation")
+    sql = dict(zip(("train_output", "dev", "test_output"), report["splits"]))
+    pages = {}
+    for stage, _ in OBSERVATIONS:
+        declared = {r["label"]: r for r in receipt["observations"][stage]["per_label"]}
+        comparison = sql.get(stage)
+        differences = {r["label"]: r for r in comparison["differences"]} if comparison else {}
+        rows = []
+        for label in sorted(declared.keys() | differences.keys()):
+            row = declared.get(label)
+            count = row["rows"] if row else 0
+            stored = None
+            if comparison and comparison["stored_rows"] is not None:
+                stored = differences[label]["stored"] if label in differences else count
+            rows.append({"label": label, "rows": count,
+                         "keys": row["distinct_source_keys"] if row else 0,
+                         "missing": row["rows_missing_source_key"] if row else 0,
+                         "stored": stored, "delta": stored - count if stored is not None else None})
+        pages[stage] = rows
+    return receipt, report, pages

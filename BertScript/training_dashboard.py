@@ -11,6 +11,7 @@ from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
 from BertScript.training_prepared_support import prepared_support
+from BertScript.dataset_count_dashboard import load_view, OBSERVATIONS, PAGE as DATASET_PAGE
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -50,6 +51,7 @@ dl{display:grid;grid-template-columns:minmax(140px,1fr) 2fr;gap:12px}dd{margin:0
 <p class="notice">唯讀歷史快照；來源是否最新、程序是否仍在執行、模型品質與訓練血緣均未驗證。正常返回不代表 Checkpoint 已驗證。</p>
 <p class="muted">快照：<span class="mono">{{ summary.snapshot_id }}</span> ｜ 建立時間（UTC）：{{ summary.created_at }}</p>
 {% if evaluation_available %}<p><a href="{{ url_for('evaluation') }}">測試效能評估</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>{% endif %}
+{% if dataset_available %}<p><a href="{{ url_for('dataset_counts') }}">資料集統計與核對</a></p>{% endif %}
 {% if detail %}
 <p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
 <section class="panel"><h2>批次明細</h2>
@@ -271,11 +273,14 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
     catalog = TrainingCatalogSnapshot.open(snapshot_path)
+    if dataset_count_copy is not None and (not isinstance(dataset_count_copy, (tuple, list)) or len(dataset_count_copy) != 2):
+        raise ValueError("explicit dataset directory and evidence pair required")
+    dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
     # Explicit offline pairs only; all validate before any route is exposed.
     if (not isinstance(comparison_copies, (tuple, list))
             or len(comparison_copies) >= MAX_EVALUATIONS
@@ -364,7 +369,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             statuses=STATUSES, models=MODEL_TYPES, model=model, status=status,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             display=_display, detail=None, evaluation_available=bool(evaluations),
-            comparison_available=comparison_available, cross_split_available=cross_split_available)
+            comparison_available=comparison_available, cross_split_available=cross_split_available, dataset_available=dataset_view is not None)
 
     @app.route("/runs/<run_id>", methods=["GET"])
     def run_detail(run_id):
@@ -386,7 +391,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         detail += [(label, _display(row[key])) for label, key in fields if key in row]
         return render_template_string(_PAGE, summary=catalog.query(limit=1),
             detail=detail, statuses=STATUSES, display=_display,
-            evaluation_available=bool(evaluations), comparison_available=comparison_available, cross_split_available=cross_split_available)
+            evaluation_available=bool(evaluations), comparison_available=comparison_available, cross_split_available=cross_split_available, dataset_available=dataset_view is not None)
 
     @app.route("/evaluation", methods=["GET"])
     def evaluation():
@@ -437,6 +442,27 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         return render_template_string(_CROSS_SPLIT_PAGE, rows=rows, same_model=same_model,
             overlaps=overlaps, gaps=gaps, percent=_percent, delta=_delta)
 
+    @app.route("/dataset-counts", methods=["GET"])
+    def dataset_counts():
+        if dataset_view is None:
+            abort(404)
+        if set(request.args) - {"stage", "offset"} or any(
+                len(request.args.getlist(key)) != 1 for key in request.args):
+            abort(400)
+        stage = request.args.get("stage", "train_output")
+        raw_offset = request.args.get("offset", "0")
+        receipt, report, pages = dataset_view
+        if stage not in pages or not re.fullmatch(r"[0-9]{1,7}", raw_offset):
+            abort(400)
+        offset = int(raw_offset)
+        rows = pages[stage]
+        return render_template_string(DATASET_PAGE, receipt=receipt, report=report,
+            observations=OBSERVATIONS, names=dict(OBSERVATIONS), display=_display,
+            stage=stage, sql_selected=stage in ("train_output", "dev", "test_output"),
+            total=len(rows), offset=offset, rows=rows[offset:offset+PAGE_SIZE],
+            previous=max(0, offset-PAGE_SIZE) if offset else None,
+            next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(rows) else None)
+
     return app
 
 
@@ -457,6 +483,8 @@ def main(argv=None):
                        metavar=("SPLIT", "DIRECTORY", "EVIDENCE"), help="Explicit train/dev offline copy")
     serve.add_argument("--train-inventory-copy", help="Explicit offline Train copy for single Test evaluation")
     serve.add_argument("--training-receipt-copy", help="Explicit matched offline training receipt for single Test evaluation")
+    serve.add_argument("--dataset-count-copy", nargs=2, metavar=("DIRECTORY", "EVIDENCE"),
+                       help="Explicit offline Stage 1 receipt and SQL copies")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -474,6 +502,8 @@ def main(argv=None):
     if args.training_receipt_copy is not None and (not args.evaluation_copy or args.compare_copy or args.split_copy):
         parser.error("--training-receipt-copy requires a single --evaluation-copy")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.dataset_count_copy is not None:
+        options["dataset_count_copy"] = args.dataset_count_copy
     if args.training_receipt_copy is not None:
         options["training_receipt_copy"] = args.training_receipt_copy
     if args.train_inventory_copy is not None:
