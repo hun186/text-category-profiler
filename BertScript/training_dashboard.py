@@ -451,7 +451,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             abort(400)
         stage = request.args.get("stage", "train_output")
         raw_offset = request.args.get("offset", "0")
-        receipt, report, pages = dataset_view
+        receipt, report, pages, difference_pages = dataset_view
         if stage not in pages or not re.fullmatch(r"[0-9]{1,7}", raw_offset):
             abort(400)
         offset = int(raw_offset)
@@ -463,9 +463,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         if differences is not None and (differences != "1" or not sql_selected):
             abort(400)
         differences_only = differences == "1"
-        rows = pages[stage]
-        if differences_only:
-            rows = [row for row in rows if row["delta"] is not None and row["delta"] != 0]
+        rows = difference_pages[stage] if differences_only else pages[stage]
         return render_template_string(DATASET_PAGE, receipt=receipt, report=report,
             observations=OBSERVATIONS, names=dict(OBSERVATIONS), display=_display,
             stage=stage, sql_selected=sql_selected, sql_observed=sql_observed,

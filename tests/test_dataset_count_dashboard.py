@@ -8,6 +8,7 @@ from unittest.mock import patch
 from DatasetConverter.core.dataset_count_evidence import publish_dataset_count_evidence
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app, main
+from BertScript.dataset_count_dashboard import load_view
 
 
 def observation(counts):
@@ -81,6 +82,20 @@ class DatasetCountDashboardTests(unittest.TestCase):
         for query in ("stage=train_source&differences=1", "differences=0",
                       "differences=1&differences=1"):
             self.assertEqual(client.get("/dataset-counts?" + query).status_code, 400)
+
+    def test_cached_difference_pages_share_rows_and_discard_duplicate_receipt_detail(self):
+        receipt, report, pages, difference_pages = load_view(self.root, self.receipt)
+        self.assertNotIn("augmentation_per_label", receipt)
+        self.assertTrue(all("per_label" not in row for row in receipt["observations"].values()))
+        self.assertEqual(set(difference_pages), {"train_output", "dev", "test_output"})
+        self.assertEqual(difference_pages["dev"], ())
+        self.assertEqual(difference_pages["test_output"], ())
+        expected = tuple(row for row in pages["train_output"] if row["delta"] != 0)
+        self.assertEqual(len(expected), 2)
+        self.assertEqual(difference_pages["train_output"], expected)
+        for actual, original in zip(difference_pages["train_output"], expected):
+            self.assertIs(actual, original)
+        self.assertEqual(report["splits"][0]["status"], "COUNT_MISMATCH")
 
     def test_disabled_and_request_guards(self):
         self.assertEqual(create_app(self.snapshot).test_client().get("/dataset-counts").status_code, 404)

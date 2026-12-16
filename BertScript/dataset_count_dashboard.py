@@ -53,6 +53,7 @@ def load_view(directory, evidence_path):
         raise ValueError("dataset evidence changed between read and reconciliation")
     sql = dict(zip(("train_output", "dev", "test_output"), report["splits"]))
     pages = {}
+    difference_pages = {}
     for stage, _ in OBSERVATIONS:
         declared = {r["label"]: r for r in receipt["observations"][stage]["per_label"]}
         comparison = sql.get(stage)
@@ -68,5 +69,12 @@ def load_view(directory, evidence_path):
                          "source_key_count": row["distinct_source_keys"] if row else 0,
                          "missing": row["rows_missing_source_key"] if row else 0,
                          "stored": stored, "delta": stored - count if stored is not None else None})
-        pages[stage] = rows
-    return receipt, report, pages
+        pages[stage] = tuple(rows)
+        if comparison is not None:
+            difference_pages[stage] = tuple(row for row in rows
+                                            if row["delta"] is not None and row["delta"] != 0)
+        # The overview only needs aggregate observations, not a second copy
+        # of every per-label row or augmentation record retained in memory.
+        receipt["observations"][stage].pop("per_label")
+    receipt.pop("augmentation_per_label")
+    return receipt, report, pages, difference_pages
