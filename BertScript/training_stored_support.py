@@ -29,7 +29,8 @@ def stored_train_support(directory, report):
     if (_copy_state(database), _regular_copy_state(label_file)) != before:
         raise ValueError("training copy changed during support inspection")
     counts = {item["label"]: item["stored_rows"] for item in inventory["labels"]}
-    outside = sum(n for label, n in counts.items() if label not in set(labels))
+    space = set(labels)
+    outside = sum(n for label, n in counts.items() if label not in space)
     ranges = [("0", 0, 0)]
     lower = 1
     for upper in BOUNDS:
