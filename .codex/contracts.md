@@ -253,3 +253,7 @@ Explicit single Test evaluation receipt copy must be internally valid, normal-re
 ### BL-003 Stage 1 dataset count evidence candidate
 
 `--CaptureDatasetEvidence` opt-in observes in-memory split frames before legacy OutLabel/text projection. Unique completed aggregate JSON under OnlyForRecord after output jobs return, no source keys/raw texts, bounded source-key tracking; counts and exact-key overlap are diagnostic, not authenticated document identity, independent test, persisted row verification or training exposure. Default off; legacy SQL/TSV and splitting unchanged.
+
+### BL-003 Stage 1 count reconciliation candidate
+
+Read explicit offline canonical dataset-count-evidence v1 (64 MiB cap), validate checksum, schema, exact label conservation and bounded overlaps. Preserve the v1 producer label contract (nonblank string, at most 4096 characters, no trimming); separate SQLite inventory restrictions remain unchanged. Reconcile fixed train/dev/test SQLite copies using read-only inventory, report per-label differences and distinguish COUNT_MATCH, COUNT_MISMATCH, MISSING, ZERO_EXPECTED_ABSENT. Counts alone cannot prove content identity, source identity, lineage or independent test. No writing or source execution.
