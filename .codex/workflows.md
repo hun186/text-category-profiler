@@ -297,3 +297,5 @@ From repository root: `python -m unittest -v tests.test_training_evaluation`. Pu
 BL-003 slice 24 candidate: add `--train-inventory-copy <offline-train-directory>` to the existing dashboard `serve --snapshot ... --evaluation-copy DIRECTORY EVIDENCE` only. Tests: `python -m unittest tests.test_training_dashboard tests.test_training_evaluation`. Counts are stored rows, not documents or actual training exposure.
 
 BL-003 slice 25 candidate: dashboard `serve --snapshot ... --evaluation-copy DIRECTORY EVIDENCE --training-receipt-copy RECEIPT` optionally alongside `--train-inventory-copy`. Exact receipt must already be in snapshot. Single Test only; `python -m unittest tests.test_training_dashboard tests.test_training_evaluation`.
+
+BL-003 slice 26 candidate: `--CaptureDatasetEvidence` on explicit Stage 1 invocation to publish private aggregate counts after split writers return. `python -m unittest tests.test_dataset_count_evidence tests.test_dataset_split`; no real dataset/model run in development. Parent CLI forwarding and full stage fixture acceptance must be checked before claiming end-to-end runtime support.

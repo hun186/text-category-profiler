@@ -382,6 +382,9 @@ def ClassfierOptionParser(argv=None):
         help=("Opt in to prediction positions, input hashes and pipeline scores (no raw text). "
               "Accepts a bare flag or explicit true/false for stage forwarding."))
     parser.add_argument(
+        "--CaptureDatasetEvidence", nargs="?", const=True, type=str2bool, default=False,
+        help="Opt in to Stage 1 aggregate source-key, split and augmentation counts.")
+    parser.add_argument(
         "--CaptureTrainingEvidence", nargs="?", const=True, type=str2bool, default=False,
         help="Opt in to prepared Train/Dev counts and Trainer call lifecycle receipt.")
     parser.add_argument(
