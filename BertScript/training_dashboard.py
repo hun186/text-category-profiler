@@ -9,6 +9,7 @@ import re
 
 from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
+from BertScript.training_stored_support import stored_train_support
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -115,8 +116,15 @@ code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 <p>有支持類別 {{ report.supported_labels }} / {{ report.model_labels|length }}；
 Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標不補為零；分母為有支持且指標有定義的類別。</p>
 <p>原始訓練文件數未知，不以 prepared rows 或 Test support 推測少樣本分層。</p>
-<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th><th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.label }}</td><td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="8">無此頁資料</td></tr>{% endfor %}
+{% if train_support %}
+<h2>Train 儲存列數分層</h2>
+<p>操作者選定的離線 Train 副本：共 {{ train_support.total_stored_rows }} 列，模型空間外 {{ train_support.out_of_space_stored_rows }} 列。
+此數量包含可能重複或增廣的切片；不是原始文件數、實際入訓列數或模型血緣證據。0 表示該副本沒有此標籤；未提供副本則未知。</p>
+<div class="scroll"><table><thead><tr><th>Train 儲存列數區間</th><th>類別數</th><th>有評估支持類別</th><th>評估 Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
+{% for group in train_support.strata %}<tr><td>{{ group.range }}</td><td>{{ group.label_count }}</td><td>{{ group.supported_labels }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro_f1.value) }}</td><td>{{ percent(group.weighted_f1.value) }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th>{% if train_support %}<th>Train 儲存列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.label }}</td>{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 9 if train_support else 8 }}">無此頁資料</td></tr>{% endfor %}
 </tbody></table></div>
 <nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous,run=selected_run) }}">上一頁</a>{% endif %}
 <span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
@@ -255,7 +263,7 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=()):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
@@ -268,6 +276,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
     if (not isinstance(split_copies, (list, tuple)) or len(split_copies) > 2
             or (split_copies and (evaluation_copy is None or comparison_copies))):
         raise ValueError("split diagnostics require Test primary and no comparison copies")
+    if train_inventory_copy is not None and (evaluation_copy is None or comparison_copies or split_copies):
+        raise ValueError("Train inventory requires a single primary evaluation")
     seen_splits = {"test"}
     for split, _, _ in split_copies:
         if split not in ("train", "dev") or split in seen_splits:
@@ -286,6 +296,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         evaluations[run_id] = evidence
         associations[run_id] = _matching_training_runs(catalog, evidence["observed_model_manifest"])
     primary_run = next(iter(evaluations), None)
+    train_support = (stored_train_support(train_inventory_copy, evaluations[primary_run]["report"])
+                     if train_inventory_copy is not None else None)
     cross_split_available = bool(split_copies)
     comparison_available = len(evaluations) > 1 and not cross_split_available
     cross_diagnostics = _cross_split_diagnostics(evaluations) if cross_split_available else None
@@ -388,7 +400,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
                    ("Coverage", report["coverage"]))
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
-            metrics=metrics, percent=_percent, selected_run=selected_run,
+            metrics=metrics, percent=_percent, selected_run=selected_run, train_support=train_support,
             comparison_available=comparison_available, cross_split_available=cross_split_available,
             rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
@@ -431,6 +443,7 @@ def main(argv=None):
                        metavar=("DIRECTORY", "EVIDENCE"), help="Up to three additional offline pairs")
     serve.add_argument("--split-copy", nargs=3, action="append", default=[],
                        metavar=("SPLIT", "DIRECTORY", "EVIDENCE"), help="Explicit train/dev offline copy")
+    serve.add_argument("--train-inventory-copy", help="Explicit offline Train copy for single Test evaluation")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -443,7 +456,11 @@ def main(argv=None):
             or any(pair[0] not in ("train", "dev") for pair in args.split_copy)
             or len({pair[0] for pair in args.split_copy}) != len(args.split_copy)):
         parser.error("--split-copy requires Test primary, unique train/dev and no --compare-copy")
+    if args.train_inventory_copy is not None and (not args.evaluation_copy or args.compare_copy or args.split_copy):
+        parser.error("--train-inventory-copy requires a single --evaluation-copy")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.train_inventory_copy is not None:
+        options["train_inventory_copy"] = args.train_inventory_copy
     if args.split_copy:
         options["split_copies"] = args.split_copy
     if args.compare_copy:
