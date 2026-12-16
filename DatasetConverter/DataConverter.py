@@ -98,6 +98,7 @@ from DatasetConverter.adapters.tree_source import tree_nodes
     #from sampleHandler import SampleReader
 #except:
 from DatasetConverter.sampleHandler import SampleReader
+from DatasetConverter.core.dataset_count_evidence import DatasetCountEvidence, publish_dataset_count_evidence
 from DatasetConverter.core.dataset_split import augment_training_rows
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.dataset_split import deduplicate_dataset_rows
@@ -873,8 +874,13 @@ class DatasetGenerator:
             # Preserve the legacy randomized source order without mixing
             # augmented variants into validation or test data.
             self.df = self.df.sample(frac=1).reset_index(drop=True)
+        evidence = DatasetCountEvidence() if getattr(self.cli_args, "CaptureDatasetEvidence", False) else None
+        if evidence is not None:
+            evidence.observe("regular_before_dedup", self.df)
         nBeforeDedup = len(self.df)
         self.df = deduplicate_dataset_rows(self.df)
+        if evidence is not None:
+            evidence.observe("regular_after_dedup", self.df)
         key_values("Dataset deduplication", [
             ("original rows", nBeforeDedup),
             ("removed rows", nBeforeDedup - len(self.df)),
@@ -938,6 +944,8 @@ class DatasetGenerator:
         DTBJobs = []
         for key, Partdf in iter_dataset_splits(self.df, split_plan):
             key_values("Generate dataset split", [("split", key), ("planned rows", nDict[key])], icon="·")
+            if evidence is not None:
+                evidence.observe({"train": "train_source", "validation": "dev", "test": "test_regular"}[key], Partdf)
             if key == "train":
                 source_train_rows = len(Partdf)
                 Partdf, augmented_rows = augment_training_rows(
@@ -948,6 +956,8 @@ class DatasetGenerator:
                 nDict["train_source"] = source_train_rows
                 nDict["train_augmented"] = augmented_rows
                 nDict["train"] = len(Partdf)
+                if evidence is not None:
+                    evidence.observe("train_output", Partdf)
                 if augmented_rows > 0:
                     Partdf = Partdf.sample(frac=1).reset_index(drop=True)
                 key_values("Training data augmentation", [
@@ -979,6 +989,8 @@ class DatasetGenerator:
                     ("rows", len(FT_df)),
                 ], icon="·")
                 #print("Partdf bf add FT",Partdf)
+                if evidence is not None:
+                    evidence.observe("test_fixed", FT_df)
                 Partdf = concat_dataframes(
                     [Partdf, FT_df], ignore_index=True
                 )
@@ -1009,9 +1021,13 @@ class DatasetGenerator:
                 # zero-row output; do not let an untyped 0x0 placeholder
                 # bypass the required canonical text/Src index contract.
                 es_df = preserve_empty_source_metadata_schema(es_df)
+                if evidence is not None:
+                    evidence.observe("test_es", es_df)
                 Partdf = concat_dataframes(
                     [Partdf, es_df], ignore_index=True
                 )
+                if evidence is not None:
+                    evidence.observe("test_output", Partdf)
                 key_values("Elasticsearch output", [("output", self.OUTPUTMAIN_es), ("rows", len(es_df))], icon="·")
                 dfOutputer(es_df, self.OUTPUTMAIN_es, IndexCols=self.IndexCols).run()
 
@@ -1054,6 +1070,10 @@ class DatasetGenerator:
             nDFOPTProcess = self.nProcess
         multicoreJob(
             DTBJobs, nProcess=nDFOPTProcess).run()
+        if evidence is not None:
+            path = publish_dataset_count_evidence(
+                os.path.join(self.datasetSubDir, "OnlyForRecord"), evidence.finish())
+            info(f"Dataset count evidence: {path.name}")
         try:
             with open(os.path.join(
                 self.datasetSubDir,"OnlyForRecord", "nDict.json"),

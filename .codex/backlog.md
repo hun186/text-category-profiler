@@ -137,3 +137,5 @@
 - 第二十四批候選：單組 Test 評估明確選取離線 Train 副本及相同 ordered LabelList；逐類別實際儲存列數與 0/1–50/51–100/101–200/201–500/501–1000/1001+ 分層 Macro/Weighted F1；模型空間外列另外統計，不推測文件數、實際入訓或模型血緣。多模型與跨 split 模式暫不共用單一 Train inventory。
 
 - 第二十五批候選：單 Test 評估明確選取完整離線 Training Receipt，核對 Catalog receipt digest、正常返回、完整 observed Manifest 與 ordered labels；Train/Dev prepared rows、獨立 F1 分層、訓練/推論 max_length 差異；不宣稱因果血緣或實際入訓，可與 stored rows 並列。
+
+- 第二十六批候選：Stage 1 opt-in aggregate evidence at before/after dedup, Train source/output, Dev, regular/fixed/ES Test and combined Test. Count observed source keys, missing keys, per-label rows, augmentation deltas and cross-split exact key overlap. Legacy file/title keys are not authenticated document IDs; output excludes keys/text. No schema change or default behavior change; actual persisted row binding and document-level split remain pending.

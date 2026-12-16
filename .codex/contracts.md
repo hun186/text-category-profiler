@@ -249,3 +249,7 @@ Optional single Test evaluation accepts a separate authorized quiescent Train co
 ### BL-003 prepared support candidate
 
 Explicit single Test evaluation receipt copy must be internally valid, normal-returned, match catalog run/digest and complete observed model manifest plus exact ordered labels. Show Train/Dev prepared counts and independent Train prepared-row F1 strata; optional stored-row inventory remains distinct. No causal lineage, document counts, optimizer exposure, implicit receipt selection or source rescans. No snapshot schema change.
+
+### BL-003 Stage 1 dataset count evidence candidate
+
+`--CaptureDatasetEvidence` opt-in observes in-memory split frames before legacy OutLabel/text projection. Unique completed aggregate JSON under OnlyForRecord after output jobs return, no source keys/raw texts, bounded source-key tracking; counts and exact-key overlap are diagnostic, not authenticated document identity, independent test, persisted row verification or training exposure. Default off; legacy SQL/TSV and splitting unchanged.
