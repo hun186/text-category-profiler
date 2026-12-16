@@ -139,3 +139,5 @@
 - 第二十五批候選：單 Test 評估明確選取完整離線 Training Receipt，核對 Catalog receipt digest、正常返回、完整 observed Manifest 與 ordered labels；Train/Dev prepared rows、獨立 F1 分層、訓練/推論 max_length 差異；不宣稱因果血緣或實際入訓，可與 stored rows 並列。
 
 - 第二十六批候選：Stage 1 opt-in aggregate evidence at before/after dedup, Train source/output, Dev, regular/fixed/ES Test and combined Test. Count observed source keys, missing keys, per-label rows, augmentation deltas and cross-split exact key overlap. Legacy file/title keys are not authenticated document IDs; output excludes keys/text. No schema change or default behavior change; actual persisted row binding and document-level split remain pending.
+
+- 第二十七批候選：Stage 1 aggregate receipt 唯讀驗證（canonical bytes、checksum、schema、逐標籤及分割／增廣守恆），與明確離線 train/dev/test.sql3 的逐類別 COUNT 比對；零列預期缺檔與實際空 DB 分開；相同總量不同 label 不通過。不證明文本、來源或訓練血緣；待中控臺整合與內容綁定。
