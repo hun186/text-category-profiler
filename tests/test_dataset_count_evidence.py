@@ -1,4 +1,8 @@
+import ast
+from copy import deepcopy
 import hashlib
+import os
+from types import SimpleNamespace
 import json
 from pathlib import Path
 import tempfile
@@ -70,6 +74,77 @@ class DatasetCountEvidenceTests(unittest.TestCase):
         obs.observe("train_source", frame)
         with self.assertRaises(ValueError):
             obs.observe("train_source", frame)
+
+    def test_generator_actual_class_with_private_writers_opt_in_and_default(self):
+        # Execute the actual generator class body, with explicit local adapters
+        # instead of importing optional ML/network/production runtime modules.
+        from DatasetConverter.core import dataset_split
+        from DatasetConverter.core.sample_schema import preserve_empty_source_metadata_schema
+        source = Path(__file__).resolve().parents[1] / "DatasetConverter" / "DataConverter.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "DatasetGenerator")
+        for enabled in (False, True):
+            for fail in (False, True):
+                with self.subTest(enabled=enabled, writer_failure=fail), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / "OnlyForRecord").mkdir()
+                    events = []
+
+                    class Writer:
+                        def __init__(self, frame, path, **kwargs):
+                            self.frame, self.path = frame, path
+                        def run(self):
+                            if fail and Path(self.path).name == "train":
+                                raise RuntimeError("fixture writer failure")
+                            self.frame.to_csv(self.path + ".tsv", sep="\t", index=False)
+                            events.append(Path(self.path).name)
+
+                    class Jobs:
+                        def __init__(self, jobs, **kwargs):
+                            self.jobs = jobs
+                        def run(self):
+                            for job in self.jobs:
+                                job.run()
+
+                    def publish(path, evidence):
+                        self.assertIn("train", events)
+                        return publish_dataset_count_evidence(path, evidence)
+
+                    ns = {name: getattr(dataset_split, name) for name in (
+                        "augment_training_rows", "build_split_plan", "deduplicate_dataset_rows",
+                        "ensure_train_covers_labels", "expand_train_to_cover_labels", "iter_dataset_splits")}
+                    ns.update(os=os, json=json, deepcopy=deepcopy,
+                        DatasetCountEvidence=DatasetCountEvidence, publish_dataset_count_evidence=publish,
+                        dfOutputer=Writer, multicoreJob=Jobs,
+                        MPlogger=lambda **kwargs: SimpleNamespace(logW=lambda **kw: None),
+                        key_values=lambda *a, **k: None, info=lambda *a, **k: None,
+                        warning=lambda *a, **k: None, summarize_sequence=lambda *a, **k: "",
+                        SourceSpec=lambda **kw: kw, SourceRole=SimpleNamespace(FIXED_TEST="fixed"),
+                        discover_source_spec=lambda *a, **k: [], walk_files=lambda *a, **k: [],
+                        empty_dataframe=pd.DataFrame, concat_dataframes=pd.concat,
+                        preserve_empty_source_metadata_schema=preserve_empty_source_metadata_schema,
+                        random_replace=lambda text, **kw: text)
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), ns)
+                    frame = self.fixture()["regular_before_dedup"].copy()
+                    generator = ns["DatasetGenerator"](frame, OUTPUTMAIN=str(root / "all"),
+                        datasetSubDir=str(root), datasetCountOFN=str(root / "dataset.txt"),
+                        DatasetRatio={"Train": .5, "Test": .25},
+                        DataAugmentationGoal=2, cli_args=SimpleNamespace(CaptureDatasetEvidence=enabled))
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "fixture writer failure"):
+                            generator.run()
+                    else:
+                        result = generator.run()
+                        self.assertEqual(result["train"], 4)
+                    artifacts = list((root / "OnlyForRecord").glob("dataset-count-evidence-*"))
+                    self.assertEqual(len(artifacts), int(enabled and not fail))
+                    if artifacts:
+                        record = json.loads(artifacts[0].read_bytes())
+                        self.assertEqual(record["observations"]["train_output"]["rows"], 4)
+                        self.assertEqual(record["removed_duplicate_rows"], 1)
+                        self.assertEqual(record["augmented_rows"], 2)
+                        self.assertEqual(list(pd.read_csv(root / "train.tsv", sep="\t").columns),
+                                         ["OutLabel", "text"])
 
     def test_publish_failure_cleans_temporary_file(self):
         obs = DatasetCountEvidence()
