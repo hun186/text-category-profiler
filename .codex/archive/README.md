@@ -10,6 +10,8 @@
 
 | [`memory-focus-stage-writers-2026-11.md`](memory-focus-stage-writers-2026-11.md) | Stage 4 history preview and BL-001 stage writer handoffs (#212/#213/#216/#217/#220/#199/#239) | 2026-12-07 | `.codex/memory.md` | Historical writer/GUI evidence; active blockers retained in memory/backlog |
 
+| [`memory-bl003-delivery-2026-12-16.md`](memory-bl003-delivery-2026-12-16.md) | BL-003 #453–#480 delivery and gate evidence | 2026-12-16 | `.codex/memory.md` | Historical evidence only; active constraints retained |
+
 ## 歸檔原則
 
 - 優先移動條目，不反覆複製整份 active 文件快照。

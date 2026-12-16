@@ -261,3 +261,7 @@ Read explicit offline canonical dataset-count-evidence v1 (64 MiB cap), validate
 ### BL-003 dataset count dashboard candidate
 
 Optional explicit --dataset-count-copy DIRECTORY EVIDENCE; startup validation and cached aggregate observations, separate from model evaluation. Fixed GET/HEAD route, bounded pagination, inherited loopback/no-store/CSP, no source rescans or path inputs. SQL-only labels visible; missing SQL unknown, no source or content identity claims.
+
+### BL-003 ordered content fingerprint candidate
+
+Algorithm sha256-ordered-label-text-utf8-v1: SHA-256 domain TCP:ordered-label-text:utf8:v1 plus NUL, then each ordered literal label/text field as unsigned 64-bit big-endian UTF-8 byte length and bytes. SQLite rowid ascending defines order, numerical rowid not hashed; exact Unicode, duplicates and empty text retained. Independent offline copy only, fixed split names, read-only immutable SQLite, sidecar/hardlink/WorkPool guards, schema checks and before/after stat. 4096 label and 16 MiB text UTF-8 limits. Not the existing prediction-source digest, physical file hash or authenticated lineage; no per-row hash/text exported. CLI validation errors return 2 with a fixed sanitized stderr message and no JSON; no exception chain with private SQLite decoding payload.
