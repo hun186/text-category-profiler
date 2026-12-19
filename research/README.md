@@ -8,8 +8,9 @@ This directory indexes research publications and their evidence boundaries, sepa
 - **Title:** Explainable Document Recommendation through Hierarchical Taxonomy Graphs and Segment-Level Text Composition Analysis.
 - **中文：** 融合階層式類別圖譜與文本組成分析之可解釋文件推薦方法。
 - **Report version:** 1.3 (2026).
-- **Author-supplied DOI:** [10.5281/zenodo.24911283](https://doi.org/10.5281/zenodo.24911283).
-- **Status:** The author reports uploading to Zenodo; public registration, final deposited bytes, publication date and license have not been independently verified. This is a technical report, not a peer-reviewed publication.
+- **Version DOI:** [10.5281/zenodo.24911283](https://doi.org/10.5281/zenodo.24911283). **Concept DOI:** [10.5281/zenodo.24911282](https://doi.org/10.5281/zenodo.24911282).
+- **Record:** [Zenodo 24911283](https://zenodo.org/records/24911283).
+- **Status:** Published December 7, 2026, version 1.3, Report, Open, as shown in the author-provided screenshot. Direct external access and deposited bytes/license verification remain unavailable. This is a technical report, not a peer-reviewed publication.
 - **Languages:** English (primary), Traditional Chinese (companion).
 
 See [report record](TRR-001/README.md), [file integrity record](TRR-001/file-integrity.md) and [publication history / release notes](publication_history.md). The root [CITATION.cff](../CITATION.cff) distinguishes the report citation from the software repository.

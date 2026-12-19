@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "Please cite the technical report below when referring to the TCP research methodology; for software reproducibility also record the exact Git commit. The report DOI was supplied by the author; public registration has not yet been independently verified."
+message: "Please cite the technical report below when referring to the TCP research methodology; for software reproducibility also record the exact Git commit. Publication on December 7, 2026 is evidenced by an author-provided Zenodo screenshot; DOI resolution and deposited files have not been independently verified. See research/README.md for the all-versions DOI."
 title: "Text Category Profiler"
 type: software
 authors:
