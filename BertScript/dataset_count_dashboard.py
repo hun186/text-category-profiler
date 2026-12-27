@@ -1,4 +1,9 @@
 """Cached aggregate view of an explicitly selected offline Stage 1 receipt."""
+from pathlib import Path
+import sqlite3
+
+from BertScript.dataset_content_receipt import compare_content_baseline, _states
+from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.dataset_count_evidence_reader import (
     read_dataset_count_evidence, reconcile_dataset_count_copy,
 )
@@ -34,6 +39,18 @@ td{overflow-wrap:anywhere}td.label{white-space:pre-wrap}.scroll{overflow-x:auto}
 <p>{% if report.all_three_count_match %}三個實際 SQL 副本逐類別數量一致。{% else %}未達三個實際 SQL 副本全部數量一致。{% endif %}</p>
 <table><thead><tr><th>資料集</th><th>證據列數</th><th>SQL 列數</th><th>狀態</th><th>差異類別數</th></tr></thead><tbody>
 {% for row in report.splits %}<tr><td>{{ row.split }}</td><td>{{ row.declared_rows }}</td><td>{{ display(row.stored_rows) }}</td><td>{{ row.status }}</td><td>{{ row.differences|length if row.stored_rows is not none else '未知' }}</td></tr>{% endfor %}</tbody></table>
+<h2>資料集內容一致性</h2>
+{% if content is not none %}
+<p class="notice">與操作者明確指定的離線內容基準比較；完整標籤、文字與排列順序相符才判定內容相符。這不是 Stage 1 原始產製或模型實際入訓的證明。</p>
+<p>內容基準 SHA-256：<code>{{ content.content_receipt_sha256 }}</code></p>
+<p>{% if content.all_three_content_match %}三個實際 SQL 副本的類別數量及順序內容均相符。{% else %}未達三個實際 SQL 副本全部內容及數量相符。{% endif %}</p>
+<div class="scroll"><table><thead><tr><th>資料集</th><th>數量核對</th><th>內容核對</th><th>基準指紋</th><th>目前指紋</th></tr></thead><tbody>
+{% for row in content.splits %}<tr><td>{{ row.split }}</td><td>{{ row.count_status }}</td>
+<td>{% if row.content_status == 'ORDERED_CONTENT_MATCH' %}內容相符{% elif row.content_status == 'ORDERED_CONTENT_MISMATCH' %}內容異動{% elif row.content_status == 'BOTH_ZERO_EXPECTED_ABSENT' %}兩側皆預期零列但缺檔，未驗證內容{% else %}不可比較{% endif %} <small>{{ row.content_status }}</small></td>
+<td><code>{{ row.baseline_sha256 if row.baseline_sha256 is not none else '未知' }}</code></td><td><code>{{ row.sha256 if row.sha256 is not none else '未知' }}</code></td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p>未指定離線內容基準；目前僅核對數量，內容未驗證。</p>{% endif %}
+<p class="notice">本頁為啟動時的唯讀觀測；不會自動刷新資料庫，不代表來源仍為最新狀態。</p>
 <h2>逐類別觀測與 SQL 差異</h2>
 <p>選擇觀測階段；SQL 差異僅對 Train 增廣後、Dev、完整 Test 顯示。缺少 SQL 時不推定為零。</p>
 <form method="get" action="{{ url_for('dataset_counts') }}"><label>階段 <select name="stage">{% for key,label in observations %}<option value="{{ key }}"{% if key==stage %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% if sql_selected %}<label><input type="checkbox" name="differences" value="1"{% if differences_only %} checked{% endif %}> 僅顯示已確認數量差異</label>{% endif %}<button type="submit">查詢</button></form>
@@ -78,3 +95,33 @@ def load_view(directory, evidence_path):
         receipt["observations"][stage].pop("per_label")
     receipt.pop("augmentation_per_label")
     return receipt, report, pages, difference_pages
+
+
+def load_content_view(directory, evidence_path, baseline_path):
+    """Cache count and content views from the same quiescent offline inputs.
+
+    Compare file states across BOTH operations, rather than showing a count
+    view from a different observed copy than the content comparison. The
+    cooperative offline-copy boundary is not hostile filesystem isolation.
+    """
+    root, evidence, baseline = Path(directory), Path(evidence_path), Path(baseline_path)
+
+    def states():
+        return (_states(root), _regular_copy_state(evidence), _regular_copy_state(baseline))
+
+    try:
+        before = states()
+        view = load_view(root, evidence)
+        content = compare_content_baseline(root, evidence, baseline)
+        receipt, report, _, _ = view
+        if (states() != before
+                or receipt["receipt_sha256"] != content["count_receipt_sha256"]
+                or len(report["splits"]) != len(content["splits"])):
+            raise ValueError("inconsistent dataset views")
+        for count, row in zip(report["splits"], content["splits"]):
+            if (count["split"], count["status"], count["declared_rows"], count["stored_rows"]) != (
+                    row["split"], row["count_status"], row["declared_rows"], row["stored_rows"]):
+                raise ValueError("inconsistent dataset split views")
+        return view, content
+    except (ValueError, OSError, sqlite3.Error, RuntimeError, UnicodeError):
+        raise ValueError("offline dataset content view validation failed") from None

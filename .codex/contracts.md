@@ -269,3 +269,7 @@ Algorithm sha256-ordered-label-text-utf8-v1: SHA-256 domain TCP:ordered-label-te
 ### BL-003 offline count-bound content baseline candidate
 
 Explicit private copy + canonical Stage 1 count receipt; capture only COUNT_MATCH or ZERO_EXPECTED_ABSENT per split. Canonical sealed baseline stdout (16 KiB reader cap), exact ordered split fields, checksum, same count run and receipt digest on comparison; before/after file state checks. Present-empty vs zero-expected-absent remain distinct; all_three_content_match requires three actual matches and count matches. Baseline is an operator-selected observation, not authenticated Stage 1 content provenance or model consumption. No default Stage 1/2 behavior change or file write.
+
+### BL-003 dataset content dashboard candidate
+
+`--dataset-content-baseline BASELINE` requires explicit `--dataset-count-copy DIRECTORY EVIDENCE`; no automatic selection. Validate count view and content comparison against same count receipt and split counts/status, with common before/after private file state guards. Cache aggregate reports at startup; existing `/dataset-counts` GET/HEAD and request guards unchanged. No baseline means content unverified. Render actual matches, changes, non-comparable, zero-expected absence distinctly; no raw input, paths, authenticated lineage, live refresh or production access.
