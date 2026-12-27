@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import unittest
 
 from BertScript.dataset_content_receipt import capture_content_baseline
-from BertScript.dataset_count_evidence_reader import read_dataset_count_evidence
+from BertScript.dataset_count_evidence_reader import _validate_lineage_overlaps, read_dataset_count_evidence
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app
 from DatasetConverter import DataConverter
 from DatasetConverter.core.dataset_count_evidence import DatasetCountEvidence, publish_dataset_count_evidence
-from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, TracedRows, document_content_key
+from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, SPLIT_PAIRS, TracedRows, document_content_key
 
 
 class DatasetLineageTests(unittest.TestCase):
@@ -107,6 +107,20 @@ class DatasetLineageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inconsistent per-label split lineage"):
             read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
 
+        invalid = deepcopy(report)
+        invalid.pop("receipt_sha256")
+        for pair in invalid["lineage"]["overlaps"]:
+            pair.update(documents=0, per_label=[])
+        with self.assertRaisesRegex(ValueError, "underreported split lineage overlap"):
+            read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
+
+        invalid = deepcopy(report)
+        invalid.pop("receipt_sha256")
+        pair = invalid["lineage"]["overlaps"][1]
+        pair["per_label"] = [{"label": "B", "documents": 1}]
+        with self.assertRaisesRegex(ValueError, "impossible per-label overlap count"):
+            read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
+
         for split, expected in (("train", 4), ("dev", 1), ("test", 6)):
             with contextlib.closing(sqlite3.connect(self.dataset / f"{split}.sql3")) as db:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(sampleSrc)")}
@@ -179,3 +193,14 @@ class DatasetLineageTests(unittest.TestCase):
         self.assertIsInstance(rows, TracedRows)
         self.assertEqual(rows.source.document, document_content_key("abcdefgh"))
         self.assertNotIn(DOCUMENT_COLUMN, rows[0])
+
+    def test_three_split_union_can_require_overlap_even_without_pairwise_minimum(self):
+        observations = {stage: {"documents": 2} for stage in (
+            "train_source", "train_output", "dev", "test_regular", "test_output",
+        )}
+        observations["regular_after_dedup"] = {"documents": 4}
+        per_label = {stage: {"A": count} for stage, count in observations.items()}
+        overlaps = [{"left": left, "right": right, "documents": 0, "per_label": []}
+                    for left, right in SPLIT_PAIRS]
+        with self.assertRaisesRegex(ValueError, "underreported combined split lineage overlap"):
+            _validate_lineage_overlaps(overlaps, observations, per_label)

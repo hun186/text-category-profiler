@@ -154,21 +154,63 @@ def _validate_lineage(record, counts):
     if observations["train_source"]["documents"] != observations["train_output"]["documents"]:
         raise ValueError("augmentation changed document counts")
 
-    overlaps = record["overlaps"]
+    _validate_lineage_overlaps(record["overlaps"], observations, per_stage)
+
+
+def _validate_lineage_overlaps(overlaps, observations, per_stage):
     if not isinstance(overlaps, list) or len(overlaps) != len(SPLIT_PAIRS):
         raise ValueError("invalid lineage overlap list")
+    regular_stage = {"train_output": "train_source", "dev": "dev", "test_output": "test_regular"}
+    regular_total = observations["regular_after_dedup"]["documents"]
+    regular_labels = per_stage["regular_after_dedup"]
+    shared_by_label = Counter()
     for row, (left, right) in zip(overlaps, SPLIT_PAIRS):
         if (not isinstance(row, dict) or set(row) != {"left", "right", "documents", "per_label"}
                 or (row["left"], row["right"]) != (left, right) or not _integer(row["documents"])
                 or row["documents"] > min(observations[left]["documents"], observations[right]["documents"])):
             raise ValueError("invalid lineage overlap")
+        shared = row["documents"]
+        left_regular, right_regular = regular_stage[left], regular_stage[right]
+        left_total = observations[left_regular]["documents"]
+        right_total = observations[right_regular]["documents"]
+        # Both regular subsets belong to the same pre-split document union.
+        # Augmentation preserves that membership and additional Test sources
+        # can only increase the overlap.
+        if shared < left_total + right_total - regular_total:
+            raise ValueError("underreported split lineage overlap")
         labels = _lineage_labels(row["per_label"], ("documents",))
-        if row["documents"] > sum(item["documents"] for item in labels.values()):
+        if shared > sum(item["documents"] for item in labels.values()):
             raise ValueError("missing per-label overlap counts")
-        for label, item in labels.items():
-            possible = sum(per_stage[stage].get(label, {}).get("documents", 0) for stage in (left, right))
-            if not 0 < item["documents"] <= min(row["documents"], possible):
+        for label in per_stage[left].keys() | per_stage[right].keys() | labels.keys():
+            left_label = per_stage[left].get(label, {}).get("documents", 0)
+            right_label = per_stage[right].get(label, {}).get("documents", 0)
+            left_regular_label = per_stage[left_regular].get(label, {}).get("documents", 0)
+            right_regular_label = per_stage[right_regular].get(label, {}).get("documents", 0)
+            regular_label = regular_labels.get(label, {}).get("documents", 0)
+            minimum = max(
+                0,
+                left_regular_label + right_regular_label - regular_label,
+                left_regular_label + right_total - regular_total,
+                right_regular_label + left_total - regular_total,
+                shared + left_label - observations[left]["documents"],
+                shared + right_label - observations[right]["documents"],
+            )
+            actual = labels.get(label, {}).get("documents", 0)
+            if (not minimum <= actual <= min(shared, left_label + right_label)
+                    or (label in labels and not actual)):
                 raise ValueError("impossible per-label overlap count")
+            shared_by_label[label] += actual
+
+    # Each repeated membership in the regular union requires at least one
+    # pairwise overlap. The published Test overlaps may also include fixed/ES.
+    regular_memberships = sum(observations[stage]["documents"] for stage in regular_stage.values())
+    if sum(row["documents"] for row in overlaps) < regular_memberships - regular_total:
+        raise ValueError("underreported combined split lineage overlap")
+    for label, row in regular_labels.items():
+        memberships = sum(per_stage[stage].get(label, {}).get("documents", 0)
+                          for stage in regular_stage.values())
+        if shared_by_label[label] < memberships - row["documents"]:
+            raise ValueError("underreported combined per-label overlap")
 
 
 def _validate_split_lineage(per_stage, observations, combined, components):
