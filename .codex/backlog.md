@@ -148,4 +148,6 @@
 
 - 第 30 批候選：#481 已合併，將三組離線內容指紋與同一 Stage 1 count receipt 明確連結；只從 count match 或零列缺檔建立 baseline，核對同一 count run/digest、逐 split 筆數與 ordered content；缺檔不等於實際空 DB。無正式來源／訓練血緣宣稱，待完整 CI／Review。
 
-- 第 31 批候選：#482 已合併；既有資料集統計網頁可選擇同一 count receipt 的離線內容基準，顯示三個 split 的數量與內容核對、基準與觀測 SHA-256、零列缺檔與不可比較；啟動前後共同狀態核對、無請求期重掃，待完整 CI/Review。
+- 第 31 批 #483 已合併。既有資料集統計頁可選擇同一 count receipt 的離線內容基準，分別呈現數量與內容核對。
+
+- 第 32 批 [#484](https://github.com/hun186/text-category-profiler/pull/484)。沿用 Stage 1 擷取開關記錄已載入的本機全文、切片、兩次逐列去重、增廣及最後 Train/Dev/Test。Dashboard 可看逐類別的可追溯文件、文件未驗證樣本、Train 集中比例及跨集合重疊。接續驗收需用已授權的代表性離線副本量測覆蓋與大資料資源用量，並確認外部來源有可信文件鍵後再擴展 CZJ／ES／舊切片血緣、在受控副本評估按文件分組的切分方案。

@@ -424,6 +424,30 @@ class CanonicalMultiSheetExcelTests(unittest.TestCase):
                 self.assertGreater(width, 0)
                 self.assertLess(width, 7)
 
+    def test_column_width_with_missing_values_in_real_xlsx(self):
+        try:
+            import pandas as pd
+            import xlsxwriter  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional pandas/xlsxwriter not installed")
+        export = isolated_export(
+            pd,
+            key_values=lambda *args, **kwargs: None,
+            getLineOfMaxLen=lambda value: (value, 0),
+        )
+        source = pd.DataFrame({"source": ["long source label", None], "unavailable": [None, None]})
+        with tempfile.TemporaryDirectory(prefix="xlsx-missing-source-") as folder:
+            output = Path(folder) / "missing.xlsx"
+            export([source], output, AutoAdjustColWidth=True)
+            with zipfile.ZipFile(output) as workbook:
+                xml = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+                namespace = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+                widths = [float(col.attrib["width"]) for col in xml.findall(f".//{namespace}col")]
+                self.assertEqual(len(widths), 2)
+                self.assertTrue(all(math.isfinite(width) for width in widths))
+                self.assertGreaterEqual(widths[0], len("long source label"))
+                self.assertGreaterEqual(widths[1], len("unavailable"))
+
     def test_private_real_xlsx_repeated_exports_have_same_sheet_names(self):
         try:
             import pandas as pd

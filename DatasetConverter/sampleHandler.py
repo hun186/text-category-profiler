@@ -8,6 +8,7 @@ from DatasetConverter.core.reader_utils import intersect_lists
 from DatasetConverter.core.reader_utils import normalize_filename
 from DatasetConverter.core.reader_utils import sanitize_filename
 from DatasetConverter.core.reader_utils import wrap_text
+from DatasetConverter.core.dataset_lineage import SourceRead, TracedRows, document_content_key
 from text_category_profiler.core.log_display import key_values
 from text_category_profiler.core.log_display import summarize_sequence
 #from text_category_profiler.pipeline.TCF_utils import datasetDirOutputDirPickers
@@ -279,11 +280,13 @@ class SampleReader():
                  OnlyLettersDigitsLabels = False,
                  RBActive = True,
                  DataCleanerRePatternDict = None,
-                 MPLOGGER = None
+                 MPLOGGER = None,
+                 capture_lineage = False,
                  ):
         self.file = file
         #self.LoadedCZJCorpusText = LoadedCZJCorpusText
         self.Src = self.file
+        self.capture_lineage = capture_lineage
         #self.Target = Target
         self.Selected = Selected
         self.LabelList = list(LabelList) if LabelList is not None else []
@@ -395,8 +398,11 @@ class SampleReader():
         #print("os.path.isfile",os.path.isfile(self.CZJCorpusSQLFile))
         #如果有es_tokens，則表示其為ES伺服器任務。
         fileExt = filename_extension(self.file, lower=True)
+        source_kind = "local_text"
+        document_key = None
         #print("handling",self.file)
         if "es_tokens" in self.esJob.keys():# != {}:
+            source_kind = "elasticsearch"
             #ConWay = "Estoken"
             es_tokens = self.esJob["es_tokens"]
             def log_fetch_error(attempt, error):
@@ -435,6 +441,7 @@ class SampleReader():
             InLabelList = list(elasticsearch_document.document.input_labels)
             #self.Src = f"{self.Target}/{self.file}"
         elif self.CZJCorpusSQLFile != "":
+            source_kind = "czj_corpus"
             #ConWay = "SQLFI"
             source_document = read_czj_corpus_document(
                 self.CZJCorpusSQLFile,
@@ -464,6 +471,8 @@ class SampleReader():
             )
             if source_document is None:
                 return nullReturn
+            if self.capture_lineage:
+                document_key = document_content_key(source_document.text)
             InLabelList = list(source_document.input_labels)
             MES = f"InLabelList:{InLabelList}"
             self.MPLOGGER.logW(MES,printOnScreen=False)
@@ -500,6 +509,8 @@ class SampleReader():
                 self.file,
                 connect=lite.connect,
             ))
+            if self.capture_lineage:
+                result = TracedRows(result, SourceRead("presliced"))
             MultiLabelCount = (None, 0)
             return result, MultiLabelCount
         #elif self.SQLFile != "":
@@ -621,4 +632,12 @@ class SampleReader():
             MultiLabelCount = (set(InLabelList), len(result)/len(InLabelList))
         #if "COVID-19" in InLabelList:
             #print("for file {}, 輸出樣本為{}".format(self.file,result))
+        if self.capture_lineage:
+            planned = InLabelList
+            if self.LabelConvertDict:
+                planned = [self.LabelConvertDict.get(label) for label in InLabelList]
+            labels = tuple(dict.fromkeys(label for label in planned if label is not None))
+            result = TracedRows(result, SourceRead(
+                source_kind, document_key, labels, sum(bool(segment) for segment in textList),
+            ))
         return result, MultiLabelCount
