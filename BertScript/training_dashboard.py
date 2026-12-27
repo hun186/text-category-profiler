@@ -12,6 +12,7 @@ from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
 from BertScript.training_prepared_support import prepared_support
 from BertScript.dataset_count_dashboard import load_view, load_content_view, OBSERVATIONS, PAGE as DATASET_PAGE
+from BertScript.dataset_count_dashboard import LINEAGE_PAGE, SOURCE_NAMES, SPLIT_NAMES
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -475,6 +476,22 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             stage=stage, sql_selected=sql_selected, sql_observed=sql_observed,
             differences_only=differences_only,
             total=len(rows), offset=offset, rows=rows[offset:offset+PAGE_SIZE],
+            previous=max(0, offset-PAGE_SIZE) if offset else None,
+            next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(rows) else None)
+
+    @app.route("/dataset-counts/lineage", methods=["GET"])
+    def dataset_lineage():
+        if dataset_view is None:
+            abort(404)
+        raw_offset = request.args.get("offset", "0")
+        if (set(request.args) - {"offset"} or len(request.args.getlist("offset")) > 1
+                or not re.fullmatch(r"[0-9]{1,7}", raw_offset)):
+            abort(400)
+        offset = int(raw_offset)
+        lineage = dataset_view[0].get("lineage")
+        rows = lineage["rows"] if lineage else ()
+        return render_template_string(LINEAGE_PAGE, lineage=lineage,
+            names=SPLIT_NAMES, sources=SOURCE_NAMES, rows=rows[offset:offset+PAGE_SIZE], total=len(rows),
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(rows) else None)
 

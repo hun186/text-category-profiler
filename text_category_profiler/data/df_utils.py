@@ -739,7 +739,7 @@ def DictRowsListToDF(
     if start_time is None:
         start_time = time.time()
     #去除空列
-    rows_list = list(filter((None).__ne__, rows_list))
+    rows_list = [row for row in rows_list if row is not None]
     random.shuffle(rows_list)
     key_values("Rows to DataFrame", [
         ("rows", len(rows_list)),

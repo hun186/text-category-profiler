@@ -99,6 +99,7 @@ from DatasetConverter.adapters.tree_source import tree_nodes
 #except:
 from DatasetConverter.sampleHandler import SampleReader
 from DatasetConverter.core.dataset_count_evidence import DatasetCountEvidence, publish_dataset_count_evidence
+from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, without_lineage
 from DatasetConverter.core.dataset_split import augment_training_rows
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.dataset_split import deduplicate_dataset_rows
@@ -543,7 +544,8 @@ class DataConvertJobGenerater():
                 OnlyLettersDigitsLabels = self.OnlyLettersDigitsLabels,
                 RBActive = RBActiveFin,
                 DataCleanerRePatternDict = self.DataCleanerRePatternDict,
-                MPLOGGER = self.MPLOGGER
+                MPLOGGER = self.MPLOGGER,
+                capture_lineage=getattr(self.cli_args, "CaptureDatasetEvidence", False),
                 )
             DTBJobs.append(Job)
         #random.shuffle(DTBJobs)
@@ -567,7 +569,8 @@ def BuildSamplesDfFromPaths(
     start_time=None,
     sourceRole="regular source",
     cli_args=None,
-    MPLOGGER = None):
+    MPLOGGER = None,
+    evidence=None):
     '''
     處理指定路徑，轉換成樣本DataFrame，其中rows_list為字典清單，如：[
     {'file': 'FixedTest/FixedTest_8050/Using/20220301/#T#[CN-IND Boundary]/老一辈革命家处理中印边界问题的对策方法.txt', 'InLabel': 'CN-IND Boundary', 'OutLabel': 'CN-IND Boundary', 'text': '文献研究室研究员，北京100017〕', 'PartNO': 65},....]
@@ -649,6 +652,8 @@ def BuildSamplesDfFromPaths(
             source_stage=f"{sourceRole} reader",
         )
     )
+    if evidence is not None and evidence.lineage is not None:
+        evidence.lineage.observe_readers(MPresult)
     MultiLabelCountList = list(collected_samples.multi_label_counts)
     key_values(f"{sourceRole.title()} row collection result", [
         ("reader results returned", len(MPresult)),
@@ -689,9 +694,15 @@ def BuildSamplesDfFromPaths(
         )
 
 
+    # Private ancestry must not change legacy all-column duplicate removal.
+    dedup_columns = []
+    if evidence is not None:
+        dedup_columns = list(dict.fromkeys(
+            column for row in rows_list for column in row if column != DOCUMENT_COLUMN
+        ))
     df = DictRowsListToDF(
         rows_list,start_time=start_time,
-        #RemoveDumpBasedOnCols=['file','OutLabel','text'],
+        RemoveDumpBasedOnCols=dedup_columns,
         # Keep the sample handoff schema even when this particular source is
         # empty. Test-only runs load FixedTest rows later in DatasetGenerator.
         Cols=columns_for_sample_rows(rows_list),
@@ -809,7 +820,9 @@ class DatasetGenerator:
         def run(self):
             dfOutputer(self.df[['OutLabel','text']],
                        self.OUTPUTMAIN, IndexCols=self.IndexCols).run()
-            if '\0' in open(self.OUTPUTMAIN+".tsv", encoding="utf-8").read():
+            with open(self.OUTPUTMAIN+".tsv", encoding="utf-8") as stream:
+                has_nulls = '\0' in stream.read()
+            if has_nulls:
                 CheckResult = "are"
             else:
                 CheckResult = "are not"
@@ -835,6 +848,7 @@ class DatasetGenerator:
                  nProcess = 1,
                  cli_args = None,
                  MPLOGGER = None,
+                 evidence = None,
                  ):
         self.df = df
         self.OUTPUTMAIN = OUTPUTMAIN
@@ -848,6 +862,7 @@ class DatasetGenerator:
         self.esJob = deepcopy(esJob) if esJob is not None else {}
         self.DCkwargs = deepcopy(DCkwargs) if DCkwargs is not None else {}
         self.cli_args = cli_args
+        self.evidence = evidence
         if datasetCountOFN == None:
             self.datasetCountOFN = os.path.join("dataset","dataset.txt")
         else:
@@ -874,7 +889,10 @@ class DatasetGenerator:
             # Preserve the legacy randomized source order without mixing
             # augmented variants into validation or test data.
             self.df = self.df.sample(frac=1).reset_index(drop=True)
-        evidence = DatasetCountEvidence() if getattr(self.cli_args, "CaptureDatasetEvidence", False) else None
+        evidence = self.evidence
+        if evidence is None and getattr(self.cli_args, "CaptureDatasetEvidence", False):
+            # Prebuilt frames have no observation of the original read phase.
+            evidence = DatasetCountEvidence()
         if evidence is not None:
             evidence.observe("regular_before_dedup", self.df)
         nBeforeDedup = len(self.df)
@@ -978,6 +996,7 @@ class DatasetGenerator:
                         Count_SQL_table = "sampleCount_FixedTest",
                         sourceRole="fixed test source",
                         cli_args=self.cli_args,
+                        evidence=evidence,
                         DCkwargs = self.DCkwargs)
                 else:
                     FT_df = empty_dataframe()
@@ -999,6 +1018,8 @@ class DatasetGenerator:
                 #print("FT_df",FT_df)
                 #print("self.OUTPUTMAIN_FT", self.OUTPUTMAIN_FT)
                 #print("self.IndexCols",self.IndexCols)
+                if evidence is not None and evidence.lineage is not None:
+                    FT_df = without_lineage(FT_df)
                 dfOutputer(FT_df, self.OUTPUTMAIN_FT, IndexCols=self.IndexCols).run()
                 if self.esJob != dict():
                     es_df = BuildSamplesDfFromPaths(
@@ -1010,6 +1031,7 @@ class DatasetGenerator:
                         Count_SQL_table = "sampleCount_Elasticsearch",
                         sourceRole="Elasticsearch source",
                         cli_args=self.cli_args,
+                        evidence=evidence,
                         DCkwargs = self.DCkwargs)
                     key_values("Elasticsearch test samples", [
                         ("index", self.esJob["indexname"]),
@@ -1028,6 +1050,8 @@ class DatasetGenerator:
                 )
                 if evidence is not None:
                     evidence.observe("test_output", Partdf)
+                    if evidence.lineage is not None:
+                        es_df = without_lineage(es_df)
                 key_values("Elasticsearch output", [("output", self.OUTPUTMAIN_es), ("rows", len(es_df))], icon="·")
                 dfOutputer(es_df, self.OUTPUTMAIN_es, IndexCols=self.IndexCols).run()
 
@@ -1357,6 +1381,9 @@ def main(argv=None):
     section("Dataset file generation", detail="開始產製資料集檔案。", icon="🧾")
     #print(f"{Fore.LIGHTYELLOW_EX}args.BertDatasetSubDir:{args.BertDatasetSubDir}{Fore.RESET}")
     #time.sleep(15)
+    evidence = None
+    if getattr(args, "CaptureDatasetEvidence", False):
+        evidence = DatasetCountEvidence(capture_lineage=True)
     df = BuildSamplesDfFromPaths(
         datasetSubDir = args.BertDatasetSubDir,
         ROOTPATHList = ROOTPATHList,
@@ -1366,6 +1393,7 @@ def main(argv=None):
         nProcess = nProcess,
         DCkwargs = converter_settings,
         cli_args=args,
+        evidence=evidence,
         start_time=context.stage_start_time)
     
     #以下排序程式碼會將輸出依文本及檔名排序，以供快速查閱中文亂碼，僅供debug使用。
@@ -1375,13 +1403,14 @@ def main(argv=None):
     #輸出總表，包含所有樣本之label、text及檔名資訊
     DTBJobs = []
     IndexCols = ["text", "Src"]
-    DTBJobs.append(dfOutputer(df, OUTPUTMAIN, IndexCols=IndexCols))
+    source_output = without_lineage(df)
+    DTBJobs.append(dfOutputer(source_output, OUTPUTMAIN, IndexCols=IndexCols))
     
     #將轉換成完成之資料集df以Sunburst視覺化方式顯示，並輸出html存檔。
     #if SQLFile != "":
         #StasticSwitch = False
     if STATISTICS_ENABLED == True:
-        DTBJobs.extend(GenStasticsVisJobs(df, args.BertDatasetSubDir))
+        DTBJobs.extend(GenStasticsVisJobs(source_output, args.BertDatasetSubDir))
     
     if len(df) < 2000000:
         DTBJnProcess = nProcess
@@ -1413,6 +1442,7 @@ def main(argv=None):
                      #datasetCountOFN = datasetCountOFN,
                      nProcess=nProcess,
                      cli_args=args,
+                     evidence=evidence,
                      datasetSubDir=args.BertDatasetSubDir).run()
     
     elapsed = time.time()-context.stage_start_time

@@ -12,6 +12,8 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from DatasetConverter.core.dataset_lineage import DatasetLineage
+
 MAX_SOURCE_KEYS = 1_000_000
 MAX_LABELS = 100_000
 
@@ -21,10 +23,11 @@ def _valid(value):
 
 
 class DatasetCountEvidence:
-    def __init__(self):
+    def __init__(self, *, capture_lineage=False):
         self._observations = {}
         self._keys = {}
         self._key_count = 0
+        self.lineage = DatasetLineage(valid_label=_valid, max_labels=MAX_LABELS) if capture_lineage else None
 
     def observe(self, name, frame):
         if name not in ("regular_before_dedup", "regular_after_dedup",
@@ -68,6 +71,8 @@ class DatasetCountEvidence:
                            "rows_missing_source_key": missing[label]}
                           for label, n in sorted(counts.items())],
         }
+        if self.lineage is not None:
+            self.lineage.observe_frame(name, frame, counts)
 
     def finish(self):
         required = {"regular_before_dedup", "regular_after_dedup", "train_source",
@@ -86,7 +91,7 @@ class DatasetCountEvidence:
         if set(before) != set(after) or any(after[k] < v for k, v in before.items()):
             raise ValueError("inconsistent augmentation counts")
         keys = self._keys
-        return {
+        result = {
             "schema_version": 1, "scope": "STAGE1_IN_MEMORY_FRAME_COUNTS",
             "observations": obs, "removed_duplicate_rows": n("regular_before_dedup") - n("regular_after_dedup"),
             "augmented_rows": n("train_output") - n("train_source"),
@@ -100,6 +105,9 @@ class DatasetCountEvidence:
             "independent_test_verified": False, "persisted_rows_verified": False,
             "optimizer_exposure_verified": False,
         }
+        if self.lineage is not None:
+            result.update(schema_version=2, lineage=self.lineage.finish())
+        return result
 
 
 def publish_dataset_count_evidence(directory, evidence):

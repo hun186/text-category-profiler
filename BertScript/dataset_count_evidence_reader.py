@@ -13,6 +13,7 @@ from BertScript.evaluation_dataset_inventory import inspect_legacy_dataset_copy,
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
 from DatasetConverter.core.dataset_count_evidence import _valid as _v1_valid_label
+from DatasetConverter.core.dataset_lineage import SOURCE_KINDS, SPLIT_PAIRS
 
 MAX_BYTES = 64 * 1024 * 1024
 MAX_LABELS = 100_000
@@ -74,6 +75,91 @@ def _canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
+def _lineage_labels(rows, count_fields):
+    if not isinstance(rows, list) or len(rows) > MAX_LABELS:
+        raise ValueError("invalid lineage label list")
+    result = {}
+    last = None
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"label", *count_fields}
+                or not _label(row["label"]) or (last is not None and row["label"] <= last)
+                or not all(_integer(row[key]) for key in count_fields)):
+            raise ValueError("invalid lineage label record")
+        last = row["label"]
+        result[last] = row
+    return result
+
+
+def _validate_lineage(record, counts):
+    if (not isinstance(record, dict)
+            or set(record) != {"identity", "source_reads", "reader_per_label", "observations", "overlaps"}
+            or record["identity"] != "EXACT_LOCAL_READER_TEXT"):
+        raise ValueError("invalid dataset lineage schema")
+    sources = record["source_reads"]
+    if (not isinstance(sources, dict) or set(sources) != set(SOURCE_KINDS)
+            or not all(_integer(value) for value in sources.values())):
+        raise ValueError("invalid source read counts")
+    reader = _lineage_labels(record["reader_per_label"],
+                             ("documents", "unverified_reads", "segments", "emitted_rows"))
+    processed = counts["regular_before_dedup"] + counts["test_fixed"] + counts["test_es"]
+    if (any(label not in reader or n > reader[label]["emitted_rows"] for label, n in processed.items())
+            or any(row["documents"] > sources["local_text"]
+                   or row["unverified_reads"] + row["documents"] > sum(sources.values())
+                   for row in reader.values())):
+        raise ValueError("inconsistent source read counts")
+
+    observations = record["observations"]
+    if not isinstance(observations, dict) or set(observations) != set(NAMES):
+        raise ValueError("incomplete lineage observations")
+    per_stage = {}
+    for name, labels in counts.items():
+        obs = observations[name]
+        if (not isinstance(obs, dict) or set(obs) != {"documents", "unverified_rows", "per_label"}
+                or not _integer(obs["documents"]) or not _integer(obs["unverified_rows"])):
+            raise ValueError("invalid lineage observation")
+        rows = _lineage_labels(obs["per_label"], ("documents", "unverified_rows", "max_rows_from_document"))
+        per_stage[name] = rows
+        if set(rows) != set(labels) or sum(row["unverified_rows"] for row in rows.values()) != obs["unverified_rows"]:
+            raise ValueError("lineage labels or unknown counts differ from row totals")
+        if not max((row["documents"] for row in rows.values()), default=0) <= obs["documents"] <= min(
+                sources["local_text"], sum(row["documents"] for row in rows.values())):
+            raise ValueError("inconsistent aggregate document count")
+        for label, row in rows.items():
+            known = labels[label] - row["unverified_rows"]
+            documents, largest = row["documents"], row["max_rows_from_document"]
+            if (not 0 <= documents <= known or bool(documents) != bool(known)
+                    or bool(largest) != bool(known) or largest + max(0, documents - 1) > known
+                    or known > largest * documents):
+                raise ValueError("impossible document concentration")
+
+    before, after = per_stage["train_source"], per_stage["train_output"]
+    for label, first in before.items():
+        last = after[label]
+        growth = counts["train_output"][label] - counts["train_source"][label]
+        if (first["documents"] != last["documents"]
+                or not 0 <= last["unverified_rows"] - first["unverified_rows"] <= growth
+                or not 0 <= last["max_rows_from_document"] - first["max_rows_from_document"] <= growth):
+            raise ValueError("inconsistent augmentation lineage")
+    if observations["train_source"]["documents"] != observations["train_output"]["documents"]:
+        raise ValueError("augmentation changed document counts")
+
+    overlaps = record["overlaps"]
+    if not isinstance(overlaps, list) or len(overlaps) != len(SPLIT_PAIRS):
+        raise ValueError("invalid lineage overlap list")
+    for row, (left, right) in zip(overlaps, SPLIT_PAIRS):
+        if (not isinstance(row, dict) or set(row) != {"left", "right", "documents", "per_label"}
+                or (row["left"], row["right"]) != (left, right) or not _integer(row["documents"])
+                or row["documents"] > min(observations[left]["documents"], observations[right]["documents"])):
+            raise ValueError("invalid lineage overlap")
+        labels = _lineage_labels(row["per_label"], ("documents",))
+        if row["documents"] > sum(item["documents"] for item in labels.values()):
+            raise ValueError("missing per-label overlap counts")
+        for label, item in labels.items():
+            possible = sum(per_stage[stage].get(label, {}).get("documents", 0) for stage in (left, right))
+            if not 0 < item["documents"] <= min(row["documents"], possible):
+                raise ValueError("impossible per-label overlap count")
+
+
 def read_dataset_count_evidence(path):
     """Validate canonical bytes, checksum, exact schema and count conservation."""
     path = Path(path)
@@ -97,8 +183,11 @@ def read_dataset_count_evidence(path):
         fields = {"schema_version", "scope", "run_id", "observations", "removed_duplicate_rows",
                   "augmented_rows", "augmentation_per_label", "source_key_overlaps",
                   "original_document_counts", *FLAGS}
-        if (set(record) != fields or type(record["schema_version"]) is not int
-                or record["schema_version"] != 1 or record["run_id"] != match.group(1)
+        version = record.get("schema_version")
+        if version == 2:
+            fields.add("lineage")
+        if (set(record) != fields or type(version) is not int
+                or version not in (1, 2) or record["run_id"] != match.group(1)
                 or record["scope"] != "STAGE1_IN_MEMORY_FRAME_COUNTS"
                 or record["original_document_counts"] is not None
                 or any(record[key] is not False for key in FLAGS)):
@@ -133,6 +222,8 @@ def read_dataset_count_evidence(path):
                     or not _integer(item["distinct_shared_keys"])
                     or item["distinct_shared_keys"] > min(obs[a]["distinct_source_keys"], obs[b]["distinct_source_keys"])):
                 raise ValueError("invalid source overlap count")
+        if version == 2:
+            _validate_lineage(record["lineage"], counts)
     except (OSError, UnicodeError, RecursionError, OverflowError, TypeError, KeyError) as exc:
         raise ValueError("offline dataset count evidence unreadable") from exc
     return dict(record, receipt_sha256=digest)
