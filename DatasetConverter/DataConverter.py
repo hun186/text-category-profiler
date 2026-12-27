@@ -615,7 +615,6 @@ def BuildSamplesDfFromPaths(
         **DCkwargs
         )
     
-    datasetCountOFP = open(datasetCountOFN,mode='at',encoding='utf-8')
     DTBJobs = DCJG.run()
     # 將每個已發現的檔案、ES document 或 corpus title 轉成 SampleReader job，
     # 再匯集各 job 返回的 sample rows。
@@ -681,7 +680,7 @@ def BuildSamplesDfFromPaths(
             Counter([row['OutLabel'] for row in rows_list]),
             orient='index')
         df_Counter.columns = ["Loaded Samples Count"]
-        df_Counter.sort_values(by='Loaded Samples Count',ascending=False, inplace=True)
+        df_Counter = df_Counter.sort_values(by="Loaded Samples Count", ascending=False)
         if OUTPUTMAIN_Counter is None:
             OUTPUTMAIN_Counter = OUTPUTMAIN.replace("_with_filename","")+"_labels_count"
         dfOutputer(df_Counter, OUTPUTMAIN_Counter,
@@ -726,10 +725,6 @@ def BuildSamplesDfFromPaths(
         ("elapsed seconds", f"{time.time() - start_time:.4f}"),
     ], icon="·")
     
-    #儲存標籤映射函數。
-    for y in sorted(set([DCJG.LabelConvertDict[x] for x in LabelList])):
-        datasetCountOFP.write(y+"\n")
-
     #統計輸出樣本數量
     MES = "There are totally {} samples converted, cf {} or {} for filename.".format(
         df.shape[0], OUTPUTMAIN+".tsv", OUTPUTMAIN+".sql3")
@@ -738,8 +733,10 @@ def BuildSamplesDfFromPaths(
         ("tsv", OUTPUTMAIN+".tsv"),
         ("sqlite", OUTPUTMAIN+".sql3"),
     ], icon="·")
-    datasetCountOFP.write(MES + "\n")
-    datasetCountOFP.close()
+    with open(datasetCountOFN, mode="at", encoding="utf-8") as dataset_count:
+        for label in sorted({DCJG.LabelConvertDict[x] for x in LabelList}):
+            dataset_count.write(label + "\n")
+        dataset_count.write(MES + "\n")
     return df
 
 def GetDataSRC(df):
