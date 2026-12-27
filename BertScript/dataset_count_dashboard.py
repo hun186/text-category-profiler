@@ -76,7 +76,8 @@ LINEAGE_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8
 <title>文件來源與資料集診斷</title><style>
 body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:1380px;color:#172335}
 table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left;vertical-align:top}
-td{overflow-wrap:anywhere}th[scope=row]{white-space:pre-wrap;overflow-wrap:anywhere} .scroll{overflow-x:auto}
+td{overflow-wrap:anywhere}th[scope=row]{white-space:pre-wrap;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}.scroll table{min-width:980px}
 .notice{background:#edf2f7;padding:12px}nav{display:flex;gap:16px;margin-top:12px}small{display:block;color:#42566c}
 </style></head><body>
 <p><a href="{{ url_for('dataset_counts') }}">返回資料集統計與核對</a></p>
