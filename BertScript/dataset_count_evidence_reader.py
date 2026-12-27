@@ -132,6 +132,17 @@ def _validate_lineage(record, counts):
                     or known > largest * documents):
                 raise ValueError("impossible document concentration")
 
+    for label, remaining in per_stage["regular_after_dedup"].items():
+        original = per_stage["regular_before_dedup"][label]
+        if any(remaining[key] > original[key] for key in
+               ("documents", "unverified_rows", "max_rows_from_document")):
+            raise ValueError("deduplication cannot add source coverage")
+
+    _validate_split_lineage(per_stage, observations, "regular_after_dedup",
+                            ("train_source", "dev", "test_regular"))
+    _validate_split_lineage(per_stage, observations, "test_output",
+                            ("test_regular", "test_fixed", "test_es"))
+
     before, after = per_stage["train_source"], per_stage["train_output"]
     for label, first in before.items():
         last = after[label]
@@ -158,6 +169,20 @@ def _validate_lineage(record, counts):
             possible = sum(per_stage[stage].get(label, {}).get("documents", 0) for stage in (left, right))
             if not 0 < item["documents"] <= min(row["documents"], possible):
                 raise ValueError("impossible per-label overlap count")
+
+
+def _validate_split_lineage(per_stage, observations, combined, components):
+    totals = [observations[stage]["documents"] for stage in components]
+    if not max(totals) <= observations[combined]["documents"] <= sum(totals):
+        raise ValueError("inconsistent aggregate split lineage")
+    for label, row in per_stage[combined].items():
+        parts = [per_stage[stage][label] for stage in components if label in per_stage[stage]]
+        documents = [part["documents"] for part in parts]
+        largest = [part["max_rows_from_document"] for part in parts]
+        if (row["unverified_rows"] != sum(part["unverified_rows"] for part in parts)
+                or not max(documents) <= row["documents"] <= sum(documents)
+                or not max(largest) <= row["max_rows_from_document"] <= sum(largest)):
+            raise ValueError("inconsistent per-label split lineage")
 
 
 def read_dataset_count_evidence(path):

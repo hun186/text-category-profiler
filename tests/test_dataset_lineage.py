@@ -98,6 +98,15 @@ class DatasetLineageTests(unittest.TestCase):
         self.assertFalse(report["independent_test_verified"])
         self.assertFalse(report["optimizer_exposure_verified"])
 
+        invalid = deepcopy(report)
+        invalid.pop("receipt_sha256")
+        incomplete = invalid["lineage"]["observations"]["test_output"]
+        incomplete["unverified_rows"] = 0
+        imported = next(row for row in incomplete["per_label"] if row["label"] == "C")
+        imported.update(documents=1, unverified_rows=0, max_rows_from_document=1)
+        with self.assertRaisesRegex(ValueError, "inconsistent per-label split lineage"):
+            read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
+
         for split, expected in (("train", 4), ("dev", 1), ("test", 6)):
             with contextlib.closing(sqlite3.connect(self.dataset / f"{split}.sql3")) as db:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(sampleSrc)")}
@@ -146,6 +155,14 @@ class DatasetLineageTests(unittest.TestCase):
         invalid = deepcopy(report)
         invalid["lineage"]["observations"]["train_output"]["per_label"][0]["max_rows_from_document"] = 5
         with self.assertRaisesRegex(ValueError, "impossible document concentration"):
+            read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
+        invalid = deepcopy(report)
+        # The overall number of identities stays plausible. The independently
+        # plausible coverage of Dev and the pre-split rows must still agree.
+        dev = invalid["lineage"]["observations"]["dev"]
+        dev.update(documents=0, unverified_rows=1)
+        dev["per_label"][0].update(documents=0, unverified_rows=1, max_rows_from_document=0)
+        with self.assertRaisesRegex(ValueError, "inconsistent per-label split lineage"):
             read_dataset_count_evidence(publish_dataset_count_evidence(self.records, invalid))
         report["lineage"]["overlaps"][1]["documents"] = 1
         with self.assertRaisesRegex(ValueError, "invalid lineage overlap"):
