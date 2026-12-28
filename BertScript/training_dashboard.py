@@ -12,7 +12,9 @@ from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
 from BertScript.training_prepared_support import prepared_support
 from BertScript.dataset_count_dashboard import load_view, load_content_view, OBSERVATIONS, PAGE as DATASET_PAGE
-from BertScript.dataset_count_dashboard import LINEAGE_PAGE, SOURCE_NAMES, SPLIT_NAMES
+from BertScript.dataset_count_dashboard import (
+    LINEAGE_PAGE, SOURCE_NAMES, SPLIT_NAMES, joint_label_rows, matched_stage1_support,
+)
 from BertScript.training_catalog_snapshot import (
     TrainingCatalogSnapshot, create_training_catalog_snapshot,
 )
@@ -119,7 +121,16 @@ code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 模型空間外真值 {{ report.out_of_space_rows }} 筆；重複輸入額外列 {{ evidence.duplicate_input_rows }} 筆。</p>
 <p>有支持類別 {{ report.supported_labels }} / {{ report.model_labels|length }}；
 Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標不補為零；分母為有支持且指標有定義的類別。</p>
-<p>原始訓練文件數未知，不以 prepared rows 或 Test support 推測少樣本分層。</p>
+{% if joint %}
+<h2>來源與模型效能聯合診斷</h2>
+<p>此評估的 Test 順序、文字與真值已和隔離產製的 Test 核對。Train 統計來自同一批 Stage 1 輸出。模型實際使用的 Train 與測試獨立性仍未驗證。</p>
+<p>集中比例以該類別的全部 Train 樣本為分母。提示使用明列的門檻供人工檢視，無法從樣本數或重疊推定效能成因。</p>
+<h3>按可追溯 Train 文件數分層</h3>
+<div class="scroll"><table><thead><tr><th>文件數</th><th>類別數</th><th>Test Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
+{% for group in report.training_strata.strata %}{% if group.label_count %}<tr><td>{{ '未驗證' if group.key == 'unknown' else ('0' if group.key == 'zero' else group.key) }}</td><td>{{ group.label_count }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro.f1.value) }}</td><td>{{ percent(group.weighted.f1.value) }}</td></tr>{% endif %}{% endfor %}
+</tbody></table></div>
+{% elif joint_requested %}<p>此評估未配對到吻合的產製來源證據，文件與效能的聯合診斷未驗證。</p>
+{% else %}<p>原始訓練文件數未知。</p>{% endif %}
 {% if train_support %}
 <h2>Train 儲存列數分層</h2>
 <p>操作者選定的離線 Train 副本：共 {{ train_support.total_stored_rows }} 列，模型空間外 {{ train_support.out_of_space_stored_rows }} 列。
@@ -134,8 +145,16 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 <div class="scroll"><table><thead><tr><th>Train 準備列數區間</th><th>類別數</th><th>有評估支持類別</th><th>評估 Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
 {% for group in prepared.strata %}<tr><td>{{ group.range }}</td><td>{{ group.label_count }}</td><td>{{ group.supported_labels }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro_f1.value) }}</td><td>{{ percent(group.weighted_f1.value) }}</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}
-<h2>逐類別指標</h2><div class="scroll"><table><thead><tr><th>類別</th>{% if train_support %}<th>Train 儲存列數</th>{% endif %}{% if prepared %}<th>Train 準備列數</th><th>Dev 準備列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.label }}</td>{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}{% if prepared %}<td>{{ prepared.train_per_label[row.label] }}</td><td>{{ prepared.dev_per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 8 + (1 if train_support else 0) + (2 if prepared else 0) }}">無此頁資料</td></tr>{% endfor %}
+<h2>逐類別指標</h2><div class="scroll"><table{% if joint %} style="min-width:1150px"{% endif %}><thead><tr><th>類別</th>{% if joint %}<th>讀入文件／切片</th><th>Train 文件／原有切片／增廣</th><th>診斷提示</th>{% endif %}{% if train_support %}<th>Train 儲存列數</th>{% endif %}{% if prepared %}<th>Train 準備列數</th><th>Dev 準備列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.label }}</td>{% if joint %}{% set source=row.lineage %}
+<td>{% if source and source.reader %}{{ source.reader.documents }} 份／{{ source.reader.segments }} 個已觀測切片
+{% if source.reader.unverified_reads %}<br>{{ source.reader.unverified_reads }} 次讀取的原始文件未驗證{% endif %}
+{% else %}未觀測到讀入來源{% endif %}</td>
+<td>{% if source %}{{ source.train_documents }} 份可追溯文件／{{ source.train_fragments }} 個原有切片／+{{ source.augmented }} 筆
+{% if source.unknown_train_rows %}<br>{{ source.unknown_train_rows }} 筆文件身分未驗證{% endif %}
+{% if source.concentration is not none %}<br>單一文件最高占比 {{ percent(source.concentration) }}{% endif %}
+{% else %}0 筆 Train 樣本{% endif %}</td>
+<td>{% for flag in row.flags %}{{ flag }}<br>{% else %}—{% endfor %}</td>{% endif %}{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}{% if prepared %}<td>{{ prepared.train_per_label[row.label] }}</td><td>{{ prepared.dev_per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 8 + (1 if train_support else 0) + (2 if prepared else 0) + (3 if joint else 0) }}">無此頁資料</td></tr>{% endfor %}
 </tbody></table></div>
 <nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous,run=selected_run) }}">上一頁</a>{% endif %}
 <span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
@@ -160,7 +179,7 @@ code{overflow-wrap:anywhere}
 <th>Weighted F1</th><th>Accuracy 差（百分點）</th><th>Macro F1 差（百分點）</th></tr></thead><tbody>
 {% for row in rows %}<tr><td><a href="{{ url_for('evaluation',run=row.run_id) }}">{{ row.run_id }}</a></td>
 <td>{% if row.manifest %}{{ row.manifest.model_type }} / {{ row.manifest.checkpoint }}<br><code>{{ row.manifest.manifest_sha256 }}</code>{% else %}未知{% endif %}</td>
-<td>{{ row.status }}</td><td>{{ row.total }}</td><td>{{ row.evaluated }}</td><td>{{ percent(row.coverage) }}</td>
+<td>{{ row.status }}{% if row.stage1_matched %}<br>已配對 Stage 1 Test{% endif %}</td><td>{{ row.total }}</td><td>{{ row.evaluated }}</td><td>{{ percent(row.coverage) }}</td>
 <td>{{ percent(row.accuracy) }}</td><td>{{ percent(row.micro) }}</td><td>{{ percent(row.macro) }}</td>
 <td>{{ percent(row.weighted) }}</td><td>{{ delta(row.accuracy_delta) }}</td><td>{{ delta(row.macro_delta) }}</td></tr>{% endfor %}
 </tbody></table></div>
@@ -240,6 +259,7 @@ def _comparison_rows(evaluations):
         result.append({"run_id": evidence["run_id"],
             "manifest": evidence["observed_model_manifest"],
             "status": "基準" if first else ("相同評估列與標籤" if same else "不可直接比較"),
+            "stage1_matched": evidence.get("matched_stage1_output", False),
             "total": report["total_rows"], "evaluated": report["evaluated_rows"],
             "coverage": report["coverage"], "accuracy": report["accuracy"],
             "micro": report["micro"]["f1"], "macro": macro,
@@ -288,6 +308,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         dataset_view, content_view = load_content_view(*dataset_count_copy, dataset_content_baseline)
     else:
         dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
+    stage1_support = matched_stage1_support(dataset_view, content_view)
     # Explicit offline pairs only; all validate before any route is exposed.
     if (not isinstance(comparison_copies, (tuple, list))
             or len(comparison_copies) >= MAX_EVALUATIONS
@@ -310,8 +331,10 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
     pairs = [("test", *pair) for pair in [evaluation_copy, *comparison_copies]] if evaluation_copy is not None else []
     pairs.extend(split_copies)
     for split, directory, evidence_path in pairs:
-        evidence = evaluate_content_matched_copy(directory, evidence_path, split=split,
-                                                  include_input_hashes=bool(split_copies))
+        options = {"split": split, "include_input_hashes": bool(split_copies)}
+        if stage1_support is not None:
+            options["stage1_support"] = stage1_support
+        evidence = evaluate_content_matched_copy(directory, evidence_path, **options)
         run_id = evidence["run_id"]
         if run_id in evaluations:
             raise ValueError("duplicate prediction run ID")
@@ -422,11 +445,16 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
                    ("Macro F1", report["macro"]["f1"]["value"]),
                    ("Weighted F1", report["weighted"]["f1"]["value"]),
                    ("Coverage", report["coverage"]))
+        joint = evidence.get("matched_stage1_output", False)
+        page = report["per_label"][offset:offset+PAGE_SIZE]
+        if joint:
+            page = joint_label_rows(page, stage1_support["rows"])
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
+            joint=joint, joint_requested=dataset_view is not None,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
             metrics=metrics, percent=_percent, selected_run=selected_run, train_support=train_support, prepared=prepared,
             comparison_available=comparison_available, cross_split_available=cross_split_available,
-            rows=report["per_label"][offset:offset+PAGE_SIZE], offset=offset,
+            rows=page, offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(report["per_label"]) else None)
 

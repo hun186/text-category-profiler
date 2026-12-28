@@ -101,6 +101,7 @@ from DatasetConverter.sampleHandler import SampleReader
 from DatasetConverter.core.dataset_count_evidence import DatasetCountEvidence, publish_dataset_count_evidence
 from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, without_lineage
 from DatasetConverter.core.dataset_split import augment_training_rows
+from DatasetConverter.core.dataset_split import DatasetSplitPlan
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.dataset_split import deduplicate_dataset_rows
 from DatasetConverter.core.dataset_split import ensure_train_covers_labels
@@ -199,7 +200,9 @@ class DataConvertJobGenerater():
                  DataCleanerRePatternDict = None,
                  sourceRole = "regular source",
                  cli_args = None,
-                 MPLOGGER = None
+                 MPLOGGER = None,
+                 stable_source_order = False,
+                 source_connection = None,
                  ):
         if MPLOGGER == None:
             self.MPLOGGER = MPlogger()
@@ -207,6 +210,8 @@ class DataConvertJobGenerater():
             self.MPLOGGER = MPLOGGER
         self.datasetSubDir = datasetSubDir
         self.sourceRole = sourceRole
+        self.stable_source_order = stable_source_order
+        self.source_connection = source_connection or lite.connect
         self.cli_args = cli_args
         self.ROOTPATHList = list(ROOTPATHList or [])
         #self.SQLFile = SQLFile
@@ -383,6 +388,8 @@ class DataConvertJobGenerater():
             walker=walk_files,
         )
         nOri = len(fiL)
+        if self.stable_source_order:
+            fiL.sort()
         #利用Hash比對各檔案前100MB是否相同，以去除同樣檔案。
         if self.RemoveDumpArticle == True:
             fiL = self.RemoveDumpArt(fiL)
@@ -506,7 +513,7 @@ class DataConvertJobGenerater():
         for CZJSQL in self.CZJCorpusSQLFileList:
             TitleList = read_czj_corpus_titles(
                 CZJSQL,
-                connect=lite.connect,
+                connect=self.source_connection,
             )
             CZJCorpusJobList.extend(
                 [(ti,CZJSQL) for ti in TitleList])
@@ -546,6 +553,7 @@ class DataConvertJobGenerater():
                 DataCleanerRePatternDict = self.DataCleanerRePatternDict,
                 MPLOGGER = self.MPLOGGER,
                 capture_lineage=getattr(self.cli_args, "CaptureDatasetEvidence", False),
+                source_connection=self.source_connection,
                 )
             DTBJobs.append(Job)
         #random.shuffle(DTBJobs)
@@ -846,6 +854,9 @@ class DatasetGenerator:
                  cli_args = None,
                  MPLOGGER = None,
                  evidence = None,
+                 split_seed = None,
+                 split_documents = None,
+                 prepared_fixed_test = None,
                  ):
         self.df = df
         self.OUTPUTMAIN = OUTPUTMAIN
@@ -860,6 +871,9 @@ class DatasetGenerator:
         self.DCkwargs = deepcopy(DCkwargs) if DCkwargs is not None else {}
         self.cli_args = cli_args
         self.evidence = evidence
+        self.split_seed = split_seed
+        self.split_documents = split_documents
+        self.prepared_fixed_test = prepared_fixed_test
         if datasetCountOFN == None:
             self.datasetCountOFN = os.path.join("dataset","dataset.txt")
         else:
@@ -885,7 +899,7 @@ class DatasetGenerator:
         if self.DataAugmentationGoal > 0 and not self.df.empty:
             # Preserve the legacy randomized source order without mixing
             # augmented variants into validation or test data.
-            self.df = self.df.sample(frac=1).reset_index(drop=True)
+            self.df = self.df.sample(frac=1, random_state=self.split_seed).reset_index(drop=True)
         evidence = self.evidence
         if evidence is None and getattr(self.cli_args, "CaptureDatasetEvidence", False):
             # Prebuilt frames have no observation of the original read phase.
@@ -931,18 +945,21 @@ class DatasetGenerator:
             train_ratio=self.DatasetRatio["Train"],
             test_ratio=self.DatasetRatio["Test"],
         )
-        split_plan = expand_train_to_cover_labels(
-            ratio_split_plan,
-            row_count=nDataset,
-            label_count=self.df["OutLabel"].dropna().nunique(),
-        )
-        if split_plan != ratio_split_plan:
-            warning(
-                "Training split expanded from "
-                f"{ratio_split_plan.train} to {split_plan.train} source rows "
-                "so every valid label can occur in training."
+        if self.split_documents is None:
+            split_plan = expand_train_to_cover_labels(
+                ratio_split_plan, row_count=nDataset, label_count=self.df["OutLabel"].dropna().nunique(),
             )
-        self.df = ensure_train_covers_labels(self.df, split_plan.train)
+            if split_plan != ratio_split_plan:
+                warning(
+                    "Training split expanded from "
+                    f"{ratio_split_plan.train} to {split_plan.train} source rows "
+                    "so every valid label can occur in training."
+                )
+            self.df = ensure_train_covers_labels(self.df, split_plan.train)
+            splits = iter_dataset_splits(self.df, split_plan)
+        else:
+            splits = self.split_documents(self.df, ratio_split_plan)
+            split_plan = DatasetSplitPlan(**{name: len(frame) for name, frame in splits})
         nDict = dict(split_plan.items())
         #FNDdict = {"train":"train.tsv", "validation":"dev.tsv", "test":"test.tsv"}
         MFNDdict = {"train":"train", "validation":"dev", "test":"test"}
@@ -957,7 +974,7 @@ class DatasetGenerator:
             ("fixed test paths", summarize_sequence(self.FixedTestPATHList, limit=4)),
         ], icon="·")
         DTBJobs = []
-        for key, Partdf in iter_dataset_splits(self.df, split_plan):
+        for key, Partdf in splits:
             key_values("Generate dataset split", [("split", key), ("planned rows", nDict[key])], icon="·")
             if evidence is not None:
                 evidence.observe({"train": "train_source", "validation": "dev", "test": "test_regular"}[key], Partdf)
@@ -974,7 +991,7 @@ class DatasetGenerator:
                 if evidence is not None:
                     evidence.observe("train_output", Partdf)
                 if augmented_rows > 0:
-                    Partdf = Partdf.sample(frac=1).reset_index(drop=True)
+                    Partdf = Partdf.sample(frac=1, random_state=self.split_seed).reset_index(drop=True)
                 key_values("Training data augmentation", [
                     ("target rows per label", self.DataAugmentationGoal),
                     ("source rows", source_train_rows),
@@ -983,7 +1000,9 @@ class DatasetGenerator:
                 ], icon="·")
             #Partdf["dataType"].astype("category")
             if key == "test":
-                if len(FixfiL) > 0:
+                if self.prepared_fixed_test is not None:
+                    FT_df = self.prepared_fixed_test
+                elif len(FixfiL) > 0:
                     FT_df = BuildSamplesDfFromPaths(
                         datasetSubDir = self.datasetSubDir,
                         ROOTPATHList = self.FixedTestPATHList,

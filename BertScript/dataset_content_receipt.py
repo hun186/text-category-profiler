@@ -16,6 +16,8 @@ from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
 MAX_RECEIPT_BYTES = 16 * 1024
 _HEX = re.compile(r"[0-9a-f]{64}")
 _RUN = re.compile(r"[0-9a-f]{32}")
+OPERATOR_SCOPE = "OPERATOR_SELECTED_OFFLINE_CONTENT_BASELINE"
+PRODUCER_SCOPE = "ISOLATED_STAGE1_OUTPUT_CONTENT"
 
 
 def _canonical(value):
@@ -69,10 +71,19 @@ def _collect(directory, count_evidence_path):
 
 def capture_content_baseline(directory, count_evidence_path):
     """Return a sealed baseline only for matching counts or explicit zero absence."""
+    return _capture(directory, count_evidence_path, OPERATOR_SCOPE)
+
+
+def capture_stage1_output(directory, count_evidence_path):
+    """Called by the controlled producer on its own freshly written output."""
+    return _capture(directory, count_evidence_path, PRODUCER_SCOPE)
+
+
+def _capture(directory, count_evidence_path, scope):
     counts, splits = _collect(directory, count_evidence_path)
     if any(s["count_status"] not in ("COUNT_MATCH", "ZERO_EXPECTED_ABSENT") for s in splits):
         raise ValueError("baseline count reconciliation failed")
-    return _seal({"schema_version": 1, "scope": "OPERATOR_SELECTED_OFFLINE_CONTENT_BASELINE",
+    return _seal({"schema_version": 1, "scope": scope,
                   "algorithm": ALGORITHM, "count_run_id": counts["run_id"],
                   "count_receipt_sha256": counts["receipt_sha256"], "splits": splits,
                   "authenticated_lineage_verified": False, "model_consumption_verified": False,
@@ -100,7 +111,7 @@ def read_content_baseline(path):
         if (set(record) != {"schema_version", "scope", "algorithm", "count_run_id",
                             "count_receipt_sha256", "splits", *flags}
                 or type(record["schema_version"]) is not int or record["schema_version"] != 1
-                or record["scope"] != "OPERATOR_SELECTED_OFFLINE_CONTENT_BASELINE"
+                or record["scope"] not in (OPERATOR_SCOPE, PRODUCER_SCOPE)
                 or record["algorithm"] != ALGORITHM
                 or not isinstance(record["count_run_id"], str) or not _RUN.fullmatch(record["count_run_id"])
                 or not isinstance(record["count_receipt_sha256"], str) or not _HEX.fullmatch(record["count_receipt_sha256"])
@@ -153,6 +164,7 @@ def compare_content_baseline(directory, count_evidence_path, baseline_path):
                     a == b and expected["stored_rows"] == actual["stored_rows"]) else "ORDERED_CONTENT_MISMATCH"
             result.append(dict(actual, baseline_sha256=a, content_status=status))
         return {"schema_version": 1, "scope": "OFFLINE_CONTENT_BASELINE_COMPARISON",
+                "baseline_scope": baseline["scope"],
                 "count_receipt_sha256": counts["receipt_sha256"],
                 "content_receipt_sha256": baseline["content_receipt_sha256"], "splits": result,
                 "all_three_content_match": all(s["content_status"] == "ORDERED_CONTENT_MATCH"

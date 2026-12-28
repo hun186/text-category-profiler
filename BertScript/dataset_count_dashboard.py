@@ -2,7 +2,7 @@
 from pathlib import Path
 import sqlite3
 
-from BertScript.dataset_content_receipt import compare_content_baseline, _states
+from BertScript.dataset_content_receipt import PRODUCER_SCOPE, compare_content_baseline, _states
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.dataset_count_evidence_reader import (
     read_dataset_count_evidence, reconcile_dataset_count_copy,
@@ -240,3 +240,52 @@ def load_content_view(directory, evidence_path, baseline_path):
         return view, content
     except (ValueError, OSError, sqlite3.Error, RuntimeError, UnicodeError):
         raise ValueError("offline dataset content view validation failed") from None
+
+
+def matched_stage1_support(dataset_view, content):
+    """Prepare counts only from matching, producer-captured Stage 1 files."""
+    if content is None or content["baseline_scope"] != PRODUCER_SCOPE:
+        return None
+    lineage = dataset_view[0].get("lineage")
+    statuses = {item["split"]: item for item in content["splits"]}
+    if (lineage is None or statuses["test"]["content_status"] != "ORDERED_CONTENT_MATCH"
+            or any(row["content_status"] not in ("ORDERED_CONTENT_MATCH", "BOTH_ZERO_EXPECTED_ABSENT")
+                   or row["count_status"] not in ("COUNT_MATCH", "ZERO_EXPECTED_ABSENT")
+                   for row in statuses.values())):
+        return None
+    rows, training_counts = {}, {}
+    for row in lineage["rows"]:
+        label = row["label"]
+        train = row["splits"][0]
+        documents = train.get("documents", 0) if not train.get("unverified_rows") else None
+        fragments = train["rows"] - row["augmented"]
+        training_counts[label] = {"documents": documents, "fragments": fragments}
+        rows[label] = {
+            "reader": row["reader"], "train_documents": train.get("documents", 0),
+            "unknown_train_rows": train.get("unverified_rows", 0), "train_fragments": fragments,
+            "train_rows": train["rows"], "augmented": row["augmented"], "overlaps": row["overlaps"],
+            "concentration": train.get("max_rows_from_document", 0) / train["rows"] if train["rows"] else None,
+        }
+    return {"test_sha256": statuses["test"]["sha256"], "training_counts": training_counts, "rows": rows,
+            "count_receipt_sha256": content["count_receipt_sha256"],
+            "content_receipt_sha256": content["content_receipt_sha256"]}
+
+
+def joint_label_rows(metrics, lineage_rows):
+    combined = []
+    for metric in metrics:
+        lineage = lineage_rows.get(metric["label"])
+        flags = []
+        if lineage:
+            docs = metric["training_counts"]["documents"]
+            if docs is not None and 0 < docs <= 5 and lineage["augmented"] > lineage["train_fragments"]:
+                flags.append("可追溯文件少，增廣多於原有 Train 切片")
+            if lineage["concentration"] is not None and lineage["concentration"] >= .5:
+                flags.append("至少一半 Train 樣本集中於單一文件")
+            if lineage["overlaps"]:
+                flags.append("觀測到跨集合文件重疊")
+            if (docs is not None and docs >= 20 and metric["support"] >= 10
+                    and metric["f1"] is not None and metric["f1"] < .5):
+                flags.append("可追溯 Train 文件達 20 份，F1 低於 50%")
+        combined.append(dict(metric, lineage=lineage, flags=flags))
+    return combined
