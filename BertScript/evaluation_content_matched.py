@@ -5,12 +5,14 @@ are from the supplied copy, not a producer-bound truth manifest. This
 strengthens positional diagnostics without claiming durable row identity,
 checkpoint identity, verified ground truth or independent test status.
 """
+from collections import Counter
 from contextlib import closing
 import hashlib
 from pathlib import Path
 import sqlite3
 
 from BertScript.evaluation_dataset_inventory import _copy_state, _readonly_uri
+from BertScript.autobiographical_validation import COHORT_FILE, verify_cohort
 from BertScript.dataset_content_fingerprint import OrderedDatasetFingerprint
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.evaluation_snapshot import MAX_LABEL_BYTES, _read_labels, _label, _digest_json
@@ -24,7 +26,7 @@ MAX_LABEL_SQL_BYTES = 4096
 
 
 def evaluate_content_matched_copy(directory, evidence_path, *, split="test", include_input_hashes=False,
-                                 stage1_support=None):
+                                 stage1_support=None, autobiographical=False):
     """Return descriptive metrics only after complete input and TSV checks.
 
     Explicitly selected authorized, independent quiescent copies required.
@@ -36,6 +38,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     """
     if split not in ("train", "dev", "test") or type(include_input_hashes) is not bool:
         raise ValueError("invalid evaluation split or hash option")
+    if type(autobiographical) is not bool or (autobiographical and (split != "test" or stage1_support is not None)):
+        raise ValueError("autobiographical mode requires a standalone Test cohort")
     root = Path(directory)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("offline directory required")
@@ -43,12 +47,15 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     label_path = root / "TopicAnalysis_LabelList.txt"
     pairs = []
     seen_truth = {}
+    unlabeled_predictions = Counter()
     binding_hash = hashlib.sha256()
     population_hash = hashlib.sha256()
     stage1_hash = OrderedDatasetFingerprint() if stage1_support is not None and split == "test" else None
     try:
         before_db = _copy_state(database)
         before_labels = _regular_copy_state(label_path)
+        cohort_path = root / COHORT_FILE
+        before_cohort = _regular_copy_state(cohort_path) if autobiographical else None
         with label_path.open("rb") as stream:
             raw_labels = stream.read(MAX_LABEL_BYTES + 1)
         labels = _read_labels(raw_labels)
@@ -67,9 +74,10 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
             total = db.execute("SELECT COUNT(*) FROM sampleSrc").fetchone()[0]
             if total > MAX_ROWS:
                 raise ValueError("content-matched evaluation row limit exceeded")
+            truth_check = "typeof(OutLabel) NOT IN ('text', 'null')" if autobiographical else "typeof(OutLabel) != 'text'"
             invalid = db.execute(
-                """SELECT 1 FROM sampleSrc
-                   WHERE typeof(OutLabel) != 'text' OR typeof(text) != 'text'
+                f"""SELECT 1 FROM sampleSrc
+                   WHERE {truth_check} OR typeof(text) != 'text'
                       OR length(CAST(OutLabel AS BLOB)) > ?
                       OR length(CAST(text AS BLOB)) > ? LIMIT 1""",
                 (MAX_LABEL_SQL_BYTES, MAX_TEXT_BYTES)
@@ -83,7 +91,7 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
                 if stored is None:
                     raise ValueError("database/evidence count mismatch")
                 rowid, truth, text = stored
-                truth = _label(truth)
+                truth = None if autobiographical and truth is None else _label(truth)
                 if "sqlite_rowid" in row and (row["sqlite_rowid"] != rowid or row["stored_truth"] != truth):
                     raise ValueError("captured source row or truth mismatch")
                 encoded = text.encode("utf-8")
@@ -101,6 +109,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
                        for candidate in row["scores"]["candidates"]):
                     raise ValueError("score label outside supplied LabelList")
                 pairs.append((truth, row["prediction"]))
+                if truth is None:
+                    unlabeled_predictions[row["prediction"]] += 1
                 population_hash.update((_digest_json([rowid, digest, truth]) + "\n").encode("ascii"))
                 binding_hash.update((_digest_json([rowid, digest, truth, row["prediction"]])
                                      + "\n").encode("ascii"))
@@ -116,6 +126,13 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
                 raise ValueError("database/evidence count mismatch")
         if before_db != _copy_state(database) or before_labels != _regular_copy_state(label_path):
             raise ValueError("offline database or LabelList changed during evaluation")
+        if autobiographical:
+            if result["schema_version"] != 4 or len(seen_truth) != total:
+                raise ValueError("autobiographical evaluation requires v4 evidence and distinct document text")
+            cohort_sha256 = verify_cohort(root, labels, total, sum(unlabeled_predictions.values()),
+                                          result["header"]["source_dataset_sha256"])
+            if _regular_copy_state(cohort_path) != before_cohort:
+                raise ValueError("autobiographical cohort changed during evaluation")
     except (OSError, sqlite3.Error, UnicodeError, RuntimeError) as exc:
         raise ValueError("offline content-matched copy unreadable") from exc
     match_fields = {"run_id": result["run_id"], "copy_binding_sha256": binding_hash.hexdigest(),
@@ -127,7 +144,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     support = ({label: stage1_support["training_counts"].get(label, {"documents": 0, "fragments": 0})
                 for label in labels}
                if matched_stage1 else {})
-    report = evaluate_training_strata(labels, pairs, split=split, unit="fragment", training_counts=support)
+    report = evaluate_training_strata(labels, pairs, split=split,
+                                      unit="document" if autobiographical else "fragment", training_counts=support)
     output = {
         "schema_version": 1,
         "scope": "V{}_CONTENT_MATCHED_COPY_DIAGNOSTIC".format(result["schema_version"]),
@@ -158,4 +176,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         output["distinct_input_sha256"] = sorted(seen_truth)
     if stage1_support is not None:
         output["matched_stage1_output"] = matched_stage1
+    if autobiographical:
+        output["autobiographical_cohort_sha256"] = cohort_sha256
+        output["unlabeled_predictions"] = [{"label": label, "count": count}
+                                          for label, count in sorted(unlabeled_predictions.items())]
     return output
