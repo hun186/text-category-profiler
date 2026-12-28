@@ -11,9 +11,11 @@ from pathlib import Path
 import sqlite3
 
 from BertScript.evaluation_dataset_inventory import _copy_state, _readonly_uri
+from BertScript.dataset_content_fingerprint import OrderedDatasetFingerprint
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.evaluation_snapshot import MAX_LABEL_BYTES, _read_labels, _label, _digest_json
 from BertScript.prediction_evidence_reader import _inspect_copy
+from BertScript.stage1_test_binding import binding_matches
 from BertScript.training_evaluation import evaluate_training_strata
 
 MAX_ROWS = 100_000
@@ -21,7 +23,8 @@ MAX_TEXT_BYTES = 256 * 1024
 MAX_LABEL_SQL_BYTES = 4096
 
 
-def evaluate_content_matched_copy(directory, evidence_path, *, split="test", include_input_hashes=False):
+def evaluate_content_matched_copy(directory, evidence_path, *, split="test", include_input_hashes=False,
+                                 stage1_support=None):
     """Return descriptive metrics only after complete input and TSV checks.
 
     Explicitly selected authorized, independent quiescent copies required.
@@ -42,6 +45,7 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     seen_truth = {}
     binding_hash = hashlib.sha256()
     population_hash = hashlib.sha256()
+    stage1_hash = OrderedDatasetFingerprint() if stage1_support is not None and split == "test" else None
     try:
         before_db = _copy_state(database)
         before_labels = _regular_copy_state(label_path)
@@ -91,6 +95,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
                 if digest in seen_truth and seen_truth[digest] != truth:
                     raise ValueError("conflicting truth for identical input text")
                 seen_truth[digest] = truth
+                if stage1_hash is not None:
+                    stage1_hash.add(truth, text)
                 if any(candidate["label"] not in space
                        for candidate in row["scores"]["candidates"]):
                     raise ValueError("score label outside supplied LabelList")
@@ -112,20 +118,26 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
             raise ValueError("offline database or LabelList changed during evaluation")
     except (OSError, sqlite3.Error, UnicodeError, RuntimeError) as exc:
         raise ValueError("offline content-matched copy unreadable") from exc
-    report = evaluate_training_strata(labels, pairs, split=split, unit="fragment",
-                                      training_counts={})
+    match_fields = {"run_id": result["run_id"], "copy_binding_sha256": binding_hash.hexdigest(),
+                    "rows_sha256": result["rows_sha256"],
+                    "observed_model_manifest": result["header"].get("model_manifest")}
+    matched_stage1 = (stage1_hash is not None and result["schema_version"] == 4
+                      and stage1_hash.finish()["sha256"] == stage1_support["test_sha256"]
+                      and binding_matches(root, stage1_support, match_fields))
+    support = ({label: stage1_support["training_counts"].get(label, {"documents": 0, "fragments": 0})
+                for label in labels}
+               if matched_stage1 else {})
+    report = evaluate_training_strata(labels, pairs, split=split, unit="fragment", training_counts=support)
     output = {
         "schema_version": 1,
         "scope": "V{}_CONTENT_MATCHED_COPY_DIAGNOSTIC".format(result["schema_version"]),
-        "run_id": result["run_id"],
+        **match_fields,
         "alignment": "ROWID_ASCENDING_ALL_INPUT_DIGESTS_MATCH",
         "all_input_digests_match": True,
         "row_count": total,
         "duplicate_input_rows": total - len(seen_truth),
-        "rows_sha256": result["rows_sha256"],
         "legacy_tsv_sha256": result["legacy_tsv_sha256"],
         "label_list_bytes_sha256": hashlib.sha256(raw_labels).hexdigest(),
-        "copy_binding_sha256": binding_hash.hexdigest(),
         "population_sha256": population_hash.hexdigest(),
         "ordered_labels_sha256": _digest_json(labels),
         "row_identity_verified": False,
@@ -137,7 +149,6 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         "captured_source_rows_match": result["schema_version"] >= 2,
         "captured_model_label_order_matches": result["schema_version"] >= 3,
         "captured_source_split_matches": result["schema_version"] == 4,
-        "observed_model_manifest": result["header"].get("model_manifest"),
         "observed_max_length": result["header"]["max_length"],
         "split_provenance_verified": False,
         "snapshot_id": None,
@@ -145,4 +156,6 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     }
     if include_input_hashes:
         output["distinct_input_sha256"] = sorted(seen_truth)
+    if stage1_support is not None:
+        output["matched_stage1_output"] = matched_stage1
     return output

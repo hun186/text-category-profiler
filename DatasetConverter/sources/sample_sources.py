@@ -2,9 +2,28 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+import sqlite3
 from typing import Any
 
 from DatasetConverter.core.sample_schema import validate_sample_rows
+
+
+def open_offline_source_sqlite(path):
+    """Read a private, quiescent SQLite source without creating sidecars."""
+    path = Path(path)
+    if (not path.is_file() or path.is_symlink()
+            or any(candidate.exists() or candidate.is_symlink() for candidate in (
+                Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")
+            ))):
+        raise ValueError("quiescent offline SQLite source required")
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+    except sqlite3.Error:
+        connection.close()
+        raise
+    return connection
 
 
 @dataclass(frozen=True)

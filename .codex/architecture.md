@@ -107,3 +107,5 @@
 ### BL-003 Stage 1 source diagnostics
 
 The explicit Stage 1 capture threads one count/lineage observer through regular loading and secondary Test readers. `SampleReader` describes a read before filtering and returns its trace alongside the ordinary row list. Collection attaches private local-text ancestry to emitted rows, and dataframe deduplication, splitting and Train augmentation carry it forward. Writers and statistics receive the legacy column projection. The Stage 1 receipt publishes aggregate coverage and observed overlaps, and the offline dashboard reads it alongside the same SQLite count reconciliation boundary. The trainer continues to consume the existing split schema.
+
+The isolated split experiment shares real source readers and writers with Stage 1. It injects a seeded allocation policy and pre-read FixedTest frame without changing the normal Stage 1 entrypoint. The experiment's sealed content receipt flows into the existing offline Test predictor and validates against the Dashboard's count and evaluation views before joint diagnostics are prepared.

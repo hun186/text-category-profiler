@@ -24,11 +24,14 @@ MAX_TEXT_BYTES = 16 * 1024 * 1024
 _DOMAIN = b"TCP:ordered-label-text:utf8:v1\x00"
 
 
-def fingerprint_rows(rows):
-    """Consume one iterable once; memory is bounded by one row and hash state."""
-    digest = hashlib.sha256(_DOMAIN)
-    count = 0
-    for label, text in rows:
+class OrderedDatasetFingerprint:
+    """Incrementally hash ordered rows within an existing SQLite observation."""
+
+    def __init__(self):
+        self._digest = hashlib.sha256(_DOMAIN)
+        self._rows = 0
+
+    def add(self, label, text):
         if (not isinstance(label, str) or not label or label.strip() != label
                 or any(ord(c) < 32 or ord(c) == 127 for c in label)
                 or len(label) > MAX_LABEL_BYTES or not isinstance(text, str)
@@ -41,12 +44,22 @@ def fingerprint_rows(rows):
             raise ValueError("invalid fingerprint UTF-8") from None
         if len(label_bytes) > MAX_LABEL_BYTES or len(text_bytes) > MAX_TEXT_BYTES:
             raise ValueError("fingerprint field exceeds byte limit")
-        digest.update(struct.pack(">Q", len(label_bytes)))
-        digest.update(label_bytes)
-        digest.update(struct.pack(">Q", len(text_bytes)))
-        digest.update(text_bytes)
-        count += 1
-    return {"algorithm": ALGORITHM, "rows": count, "sha256": digest.hexdigest()}
+        self._digest.update(struct.pack(">Q", len(label_bytes)))
+        self._digest.update(label_bytes)
+        self._digest.update(struct.pack(">Q", len(text_bytes)))
+        self._digest.update(text_bytes)
+        self._rows += 1
+
+    def finish(self):
+        return {"algorithm": ALGORITHM, "rows": self._rows, "sha256": self._digest.hexdigest()}
+
+
+def fingerprint_rows(rows):
+    """Consume one iterable once; memory is bounded by one row and hash state."""
+    fingerprint = OrderedDatasetFingerprint()
+    for label, text in rows:
+        fingerprint.add(label, text)
+    return fingerprint.finish()
 
 
 def fingerprint_dataset_copy(directory, *, split):

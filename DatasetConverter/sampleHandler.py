@@ -282,11 +282,13 @@ class SampleReader():
                  DataCleanerRePatternDict = None,
                  MPLOGGER = None,
                  capture_lineage = False,
+                 source_connection = None,
                  ):
         self.file = file
         #self.LoadedCZJCorpusText = LoadedCZJCorpusText
         self.Src = self.file
         self.capture_lineage = capture_lineage
+        self.source_connection = source_connection or lite.connect
         #self.Target = Target
         self.Selected = Selected
         self.LabelList = list(LabelList) if LabelList is not None else []
@@ -446,7 +448,7 @@ class SampleReader():
             source_document = read_czj_corpus_document(
                 self.CZJCorpusSQLFile,
                 title=self.file,
-                connect=lite.connect,
+                connect=self.source_connection,
             )
             text = source_document.text
             InLabelList = list(source_document.input_labels)
@@ -507,7 +509,7 @@ class SampleReader():
             print(f"Loading SamplesFile Database in CZJ Format {self.file}")
             result = list(read_czj_sample_rows(
                 self.file,
-                connect=lite.connect,
+                connect=self.source_connection,
             ))
             if self.capture_lineage:
                 result = TracedRows(result, SourceRead("presliced"))

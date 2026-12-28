@@ -19,6 +19,7 @@ from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.prediction_evidence import _record, publish_prediction_evidence
 from BertScript.prediction_model_identity import capture_model_manifest
 from BertScript.prediction_source import load_prediction_source
+from BertScript.stage1_test_binding import BINDING_FILE, binding_payload, select_stage1_test
 
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 PREDICTION_CHUNK = 128
@@ -53,7 +54,7 @@ def _local_predictor(checkpoint, max_length):
 
 
 def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
-                       predictor_factory=_local_predictor):
+                       predictor_factory=_local_predictor, stage1_output_evidence=None):
     """Generate one new evidence pair in an explicitly selected offline copy.
 
     Refuse existing results rather than replace them. Only top-1 CPU inference;
@@ -70,14 +71,25 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
     database = root / (split + ".sql3")
     labels = root / "TopicAnalysis_LabelList.txt"
     tsv = root / "test_results.tsv"
+    binding_path = root / BINDING_FILE
     if tsv.exists() or tsv.is_symlink() or any(root.glob("prediction-evidence-*")):
         raise FileExistsError("offline result already exists; use a fresh copy")
+    if stage1_output_evidence is not None and (
+            split != "test" or binding_path.exists() or binding_path.is_symlink()):
+        raise ValueError("Stage 1 output binding requires a fresh Test copy")
     before = _copy_state(database), _regular_copy_state(labels)
     _bound_source(database)
     inputs, rows, digest = load_prediction_source(database)
     if (len(inputs) > MAX_ROWS or sum(len(t.encode("utf-8")) for t in inputs) > MAX_INPUT_BYTES
             or (_copy_state(database), _regular_copy_state(labels)) != before):
         raise ValueError("offline source changed or exceeds limits")
+    stage1, stage1_state = None, None
+    if stage1_output_evidence is not None:
+        stage1_path = Path(stage1_output_evidence)
+        stage1_state = _regular_copy_state(stage1_path)
+        stage1 = select_stage1_test(stage1_path, inputs, rows)
+        if _regular_copy_state(stage1_path) != stage1_state:
+            raise ValueError("Stage 1 evidence changed during selection")
     manifest = capture_model_manifest(checkpoint, model_type=model_type, label_path=labels)
     predict = predictor_factory(checkpoint.resolve(strict=True), max_length)
     predictions = []
@@ -93,6 +105,7 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
             or (_copy_state(database), _regular_copy_state(labels)) != before):
         raise ValueError("offline source or observed model changed")
     owned_tsv = False
+    owned_binding = False
     evidence = None
     try:
         with tsv.open("xb") as stream:
@@ -105,11 +118,21 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
             root, inputs=inputs, predictions=predictions, ranked=False,
             result_path=tsv, max_length=max_length, source_rows=rows,
             source_dataset_sha256=digest, model_manifest=manifest, source_split=split)
-        evaluate_content_matched_copy(root, evidence, split=split)
+        evaluation = evaluate_content_matched_copy(root, evidence, split=split)
         if (_copy_state(database), _regular_copy_state(labels)) != before:
             raise ValueError("offline source changed during publication")
+        if stage1 is not None:
+            if _regular_copy_state(stage1_path) != stage1_state:
+                raise ValueError("Stage 1 evidence changed during prediction")
+            with binding_path.open("xb") as stream:
+                owned_binding = True
+                stream.write(binding_payload(stage1, evaluation))
+                stream.flush()
+                os.fsync(stream.fileno())
         return evidence
     except BaseException:
+        if owned_binding:
+            binding_path.unlink(missing_ok=True)
         if evidence is not None:
             evidence.unlink(missing_ok=True)
         if owned_tsv:
@@ -124,9 +147,11 @@ def main(argv=None):
     parser.add_argument("--checkpoint", required=True, help="Trusted local checkpoint-N directory")
     parser.add_argument("--model-type", choices=sorted(MODEL_TYPES), required=True)
     parser.add_argument("--max-length", type=int, required=True)
+    parser.add_argument("--stage1-output-evidence", help="Bind Test prediction to this producer output-content.json")
     args = parser.parse_args(argv)
+    options = {"stage1_output_evidence": args.stage1_output_evidence} if args.stage1_output_evidence else {}
     evidence = predict_split_copy(args.directory, split=args.split, checkpoint=args.checkpoint,
-                                  model_type=args.model_type, max_length=args.max_length)
+                                  model_type=args.model_type, max_length=args.max_length, **options)
     print(evidence.name)
 
 
