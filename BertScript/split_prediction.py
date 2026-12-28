@@ -15,7 +15,8 @@ from BertScript.evaluation_content_matched import (
 )
 from BertScript.evaluation_dataset_inventory import _copy_state, _readonly_uri
 from BertScript.evaluation_legacy_results import _regular_copy_state
-from BertScript.evaluation_snapshot import MODEL_TYPES
+from BertScript.autobiographical_validation import COHORT_FILE, verify_cohort
+from BertScript.evaluation_snapshot import MAX_LABEL_BYTES, MODEL_TYPES, _read_labels
 from BertScript.prediction_evidence import _record, publish_prediction_evidence
 from BertScript.prediction_model_identity import capture_model_manifest
 from BertScript.prediction_source import load_prediction_source
@@ -25,13 +26,14 @@ MAX_INPUT_BYTES = 64 * 1024 * 1024
 PREDICTION_CHUNK = 128
 
 
-def _bound_source(database):
+def _bound_source(database, *, allow_unlabeled=False):
+    truth_check = "typeof(OutLabel) NOT IN ('text', 'null')" if allow_unlabeled else "typeof(OutLabel) != 'text'"
     with closing(sqlite3.connect(_readonly_uri(database), uri=True, timeout=1)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         count, size, invalid = db.execute(
-            """SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))), 0),
-               COALESCE(SUM(CASE WHEN typeof(text) != 'text' OR typeof(OutLabel) != 'text'
+            f"""SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))), 0),
+               COALESCE(SUM(CASE WHEN typeof(text) != 'text' OR {truth_check}
                  OR length(CAST(text AS BLOB)) > ? OR length(CAST(OutLabel AS BLOB)) > ?
                  THEN 1 ELSE 0 END), 0) FROM sampleSrc""",
             (MAX_TEXT_BYTES, MAX_LABEL_SQL_BYTES)).fetchone()
@@ -54,7 +56,7 @@ def _local_predictor(checkpoint, max_length):
 
 
 def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
-                       predictor_factory=_local_predictor, stage1_output_evidence=None):
+                       predictor_factory=_local_predictor, stage1_output_evidence=None, autobiographical=False):
     """Generate one new evidence pair in an explicitly selected offline copy.
 
     Refuse existing results rather than replace them. Only top-1 CPU inference;
@@ -63,6 +65,8 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
     """
     if split not in ("train", "dev", "test") or model_type not in MODEL_TYPES:
         raise ValueError("invalid split or model type")
+    if type(autobiographical) is not bool or (autobiographical and (split != "test" or stage1_output_evidence is not None)):
+        raise ValueError("autobiographical prediction requires a standalone Test cohort")
     if type(max_length) is not int or not 1 <= max_length <= 4096:
         raise ValueError("invalid max_length")
     root, checkpoint = Path(directory), Path(checkpoint)
@@ -78,11 +82,21 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
             split != "test" or binding_path.exists() or binding_path.is_symlink()):
         raise ValueError("Stage 1 output binding requires a fresh Test copy")
     before = _copy_state(database), _regular_copy_state(labels)
-    _bound_source(database)
+    cohort_path = root / COHORT_FILE
+    cohort_state = _regular_copy_state(cohort_path) if autobiographical else None
+    _bound_source(database, allow_unlabeled=autobiographical)
     inputs, rows, digest = load_prediction_source(database)
     if (len(inputs) > MAX_ROWS or sum(len(t.encode("utf-8")) for t in inputs) > MAX_INPUT_BYTES
             or (_copy_state(database), _regular_copy_state(labels)) != before):
         raise ValueError("offline source changed or exceeds limits")
+    if autobiographical:
+        with labels.open("rb") as stream:
+            model_labels = _read_labels(stream.read(MAX_LABEL_BYTES + 1))
+        if len({row[2] for row in rows}) != len(rows):
+            raise ValueError("autobiographical cohort contains duplicate document text")
+        verify_cohort(root, model_labels, len(rows), sum(row[1] is None for row in rows), digest)
+        if (_regular_copy_state(cohort_path) != cohort_state or _regular_copy_state(labels) != before[1]):
+            raise ValueError("autobiographical cohort or LabelList changed before prediction")
     stage1, stage1_state = None, None
     if stage1_output_evidence is not None:
         stage1_path = Path(stage1_output_evidence)
@@ -118,9 +132,11 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
             root, inputs=inputs, predictions=predictions, ranked=False,
             result_path=tsv, max_length=max_length, source_rows=rows,
             source_dataset_sha256=digest, model_manifest=manifest, source_split=split)
-        evaluation = evaluate_content_matched_copy(root, evidence, split=split)
+        evaluation = evaluate_content_matched_copy(root, evidence, split=split, autobiographical=autobiographical)
         if (_copy_state(database), _regular_copy_state(labels)) != before:
             raise ValueError("offline source changed during publication")
+        if autobiographical and _regular_copy_state(cohort_path) != cohort_state:
+            raise ValueError("autobiographical cohort changed during prediction")
         if stage1 is not None:
             if _regular_copy_state(stage1_path) != stage1_state:
                 raise ValueError("Stage 1 evidence changed during prediction")
@@ -148,8 +164,11 @@ def main(argv=None):
     parser.add_argument("--model-type", choices=sorted(MODEL_TYPES), required=True)
     parser.add_argument("--max-length", type=int, required=True)
     parser.add_argument("--stage1-output-evidence", help="Bind Test prediction to this producer output-content.json")
+    parser.add_argument("--autobiographical", action="store_true", help="Use the explicit autobiographical Test cohort")
     args = parser.parse_args(argv)
     options = {"stage1_output_evidence": args.stage1_output_evidence} if args.stage1_output_evidence else {}
+    if args.autobiographical:
+        options["autobiographical"] = True
     evidence = predict_split_copy(args.directory, split=args.split, checkpoint=args.checkpoint,
                                   model_type=args.model_type, max_length=args.max_length, **options)
     print(evidence.name)

@@ -325,3 +325,15 @@ Omit `--fixed-source` if unused. Repeat `--source` or `--fixed-source` for multi
 For local evaluation, copy the selected strategy's `test.sql3` and `TopicAnalysis_LabelList.txt` to a fresh folder. Give `BertScript.split_prediction --split test` the strategy's `output-content.json` via `--stage1-output-evidence`. Keep the resulting prediction evidence, binding and TSV together. Start the existing Dashboard with `--evaluation-copy` and `--dataset-count-copy` pointing to those respective copies, plus `--dataset-content-baseline` pointing to the producer's `output-content.json`. Additional `--compare-copy` runs are matched independently. The route exposes per-label Precision/Recall/F1/Support, document strata and descriptive findings. The joint view states that the model's actual Train use is unknown.
 
 Run `python -m unittest tests.test_document_split_experiment tests.test_split_prediction tests.test_training_dashboard` for the CLI, actual SQLite/TSV, controlled predictor and HTTP regression. Production-scale measurements and private runtimes require separately authorized copies.
+
+### BL-003 private autobiographical evaluation
+
+Prepare a JSONL file with one authorized document per line, using fields `text` and `label`. Use a literal JSON `null` for missing truth and the exact label string for annotated documents. The input and generated SQLite contain document text and stay in the private data workspace.
+
+```sh
+python -m BertScript.autobiographical_validation --manifest /copy/documents.jsonl --labels /copy/LabelList.txt --output /isolated/autobiographical-test
+python -m BertScript.split_prediction --directory /isolated/autobiographical-test --split test --checkpoint /copy/model/checkpoint-1 --model-type PytorchMMBERT --max-length 256 --autobiographical
+python -m BertScript.training_dashboard serve --snapshot /isolated/catalog.json --evaluation-copy /isolated/autobiographical-test /isolated/autobiographical-test/prediction-evidence-RUN.jsonl --autobiographical-validation
+```
+
+Use the printed prediction evidence filename in the Dashboard command. For multiple checkpoints, independently copy the prepared `test.sql3`, `TopicAnalysis_LabelList.txt` and `autobiographical-cohort.json` to a fresh directory for each prediction. Add `--compare-copy DIRECTORY EVIDENCE` for each additional evaluation. The existing comparison controls show metric differences only for the same evaluated population and model label order. Test `python -m unittest tests.test_autobiographical_validation tests.test_split_prediction tests.test_training_dashboard` using synthetic texts and an injected prediction function. Representative annotated and unlabelled material, real checkpoints and Windows/H100/private WorkPool acceptance remain pending.

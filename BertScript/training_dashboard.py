@@ -105,9 +105,12 @@ body{font:16px system-ui,sans-serif;margin:20px auto;padding:0 16px;max-width:11
 table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #d9e0e8;text-align:left}
 code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 </style></head><body>
-<h1>模型效能評估：{{ report.split|upper }}</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>
-<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。{% if evidence.captured_source_split_matches %}已核對 v4 證據內的來源 Split 聲明。{% endif %}所有輸入摘要與預測 TSV 已核對。
-不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>
+<h1>{% if autobiographical %}自傳文本泛化評估{% else %}模型效能評估：{{ report.split|upper }}{% endif %}</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a>{% if comparison_available %} ｜ <a href="{{ url_for('comparison') }}">多批次評估比較</a>{% endif %}{% if cross_split_available %} ｜ <a href="{{ url_for('cross_split') }}">Train／Dev／Test 診斷</a>{% endif %}</p>
+{% if autobiographical %}
+<p>每份提供的文本是一個文件級測試輸入。人工真值用於評估，未標註文件只統計預測，模型標籤空間外的真值另列。模型推論長度上限 {{ evidence.observed_max_length }} token，長文可能截斷。泛化結論仍受類別支持數、代表性及測試獨立性限制。</p>
+<p>自傳測試組指紋 <code>{{ evidence.autobiographical_cohort_sha256 }}</code>。</p>
+{% else %}<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。{% if evidence.captured_source_split_matches %}已核對 v4 證據內的來源 Split 聲明。{% endif %}所有輸入摘要與預測 TSV 已核對。
+不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>{% endif %}
 <p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
 <p>證據範圍：{{ evidence.scope }} ｜ 來源列綁定：{{ '有' if evidence.captured_source_rows_match else '未知' }}</p>
 <p>資料配對指紋：<code>{{ evidence.copy_binding_sha256 }}</code></p>
@@ -119,6 +122,11 @@ code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 <div class="cards">{% for label,value in metrics %}<div class="metric">{{ label }}<strong>{{ percent(value) }}</strong></div>{% endfor %}</div>
 <p>全部 {{ report.total_rows }} 筆；納入評估 {{ report.evaluated_rows }} 筆；無真值 {{ report.unlabeled_rows }} 筆；
 模型空間外真值 {{ report.out_of_space_rows }} 筆；重複輸入額外列 {{ evidence.duplicate_input_rows }} 筆。</p>
+{% if autobiographical and evidence.unlabeled_predictions %}
+<h2>未標註文件的預測分布</h2>
+<div class="scroll"><table><thead><tr><th>預測類別</th><th>文件數</th></tr></thead><tbody>
+{% for row in evidence.unlabeled_predictions %}<tr><td>{{ row.label }}</td><td>{{ row.count }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
 <p>有支持類別 {{ report.supported_labels }} / {{ report.model_labels|length }}；
 Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標不補為零；分母為有支持且指標有定義的類別。</p>
 {% if joint %}
@@ -171,7 +179,7 @@ th,td{padding:9px;border-bottom:1px solid #d9e0e8;text-align:left}
 code{overflow-wrap:anywhere}
 </style></head><body>
 <h1>多批次測試效能比較</h1><p><a href="{{ url_for('overview') }}">返回批次總覽</a></p>
-<p>依明確選取的離線 Test 片段級證據並列，第一組為基準，不依分數排名。
+<p>依明確選取的離線 Test {{ "文件級" if autobiographical else "片段級" }}證據並列，第一組為基準，不依分數排名。
 只有相同 rowid、輸入摘要、提供真值、標籤順序與評估單位才顯示描述性差值；
 不能證明測試獨立性、實際模型執行、因果效能提升或統計顯著性。</p>
 <div class="scroll"><table><thead><tr><th>Prediction Run ID</th><th>觀測模型</th><th>資料配對</th>
@@ -294,7 +302,7 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None, dataset_content_baseline=None):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None, dataset_content_baseline=None, autobiographical=False):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
@@ -308,7 +316,9 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         dataset_view, content_view = load_content_view(*dataset_count_copy, dataset_content_baseline)
     else:
         dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
-    stage1_support = matched_stage1_support(dataset_view, content_view)
+    if type(autobiographical) is not bool or (autobiographical and (evaluation_copy is None or split_copies)):
+        raise ValueError("autobiographical validation requires explicit Test evaluation copies")
+    stage1_support = matched_stage1_support(dataset_view, content_view) if not autobiographical else None
     # Explicit offline pairs only; all validate before any route is exposed.
     if (not isinstance(comparison_copies, (tuple, list))
             or len(comparison_copies) >= MAX_EVALUATIONS
@@ -334,6 +344,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         options = {"split": split, "include_input_hashes": bool(split_copies)}
         if stage1_support is not None:
             options["stage1_support"] = stage1_support
+        if autobiographical:
+            options["autobiographical"] = True
         evidence = evaluate_content_matched_copy(directory, evidence_path, **options)
         run_id = evidence["run_id"]
         if run_id in evaluations:
@@ -450,7 +462,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         if joint:
             page = joint_label_rows(page, stage1_support["rows"])
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
-            joint=joint, joint_requested=dataset_view is not None,
+            joint=joint, joint_requested=dataset_view is not None and not autobiographical,
+            autobiographical=autobiographical,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
             metrics=metrics, percent=_percent, selected_run=selected_run, train_support=train_support, prepared=prepared,
             comparison_available=comparison_available, cross_split_available=cross_split_available,
@@ -464,7 +477,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             abort(404)
         if request.args:
             abort(400)
-        return render_template_string(_COMPARISON_PAGE, rows=comparison_rows,
+        return render_template_string(_COMPARISON_PAGE, rows=comparison_rows, autobiographical=autobiographical,
                                       percent=_percent, delta=_delta)
 
     @app.route("/cross-split", methods=["GET"])
@@ -546,6 +559,8 @@ def main(argv=None):
     serve.add_argument("--dataset-count-copy", nargs=2, metavar=("DIRECTORY", "EVIDENCE"),
                        help="Explicit offline Stage 1 receipt and SQL copies")
     serve.add_argument("--dataset-content-baseline", help="Explicit baseline for the same offline Stage 1 receipt")
+    serve.add_argument("--autobiographical-validation", action="store_true",
+                       help="Evaluate explicit autobiographical Test copies at document level")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -564,7 +579,11 @@ def main(argv=None):
         parser.error("--training-receipt-copy requires a single --evaluation-copy")
     if args.dataset_content_baseline is not None and args.dataset_count_copy is None:
         parser.error("--dataset-content-baseline requires --dataset-count-copy")
+    if args.autobiographical_validation and (not args.evaluation_copy or args.split_copy):
+        parser.error("--autobiographical-validation requires Test evaluation copies")
     options = {"evaluation_copy": args.evaluation_copy}
+    if args.autobiographical_validation:
+        options["autobiographical"] = True
     if args.dataset_content_baseline is not None:
         options["dataset_content_baseline"] = args.dataset_content_baseline
     if args.dataset_count_copy is not None:
