@@ -47,9 +47,17 @@ def _record(position, text, result, ranked):
             "returned_candidate_count": len(candidates)}
 
 
+def validate_token_lengths(value, max_length):
+    if (not isinstance(value, dict) or set(value) != {"before", "after"}
+            or type(value["before"]) is not int or type(value["after"]) is not int
+            or not 0 < value["after"] <= min(max_length, value["before"])
+            or value["before"] > 2**31 - 1):
+        raise ValueError("invalid observed token lengths")
+
+
 def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                                 result_path, max_length, source_rows=None, source_dataset_sha256=None,
-                                model_manifest=None, source_split=None):
+                                model_manifest=None, source_split=None, token_lengths=None):
     """Write a unique complete JSONL after TSV success, never raw input text.
 
     Loaded positions are not DB identities. Within-call order is assumed.
@@ -68,6 +76,10 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                                      or model_manifest is None):
         raise ValueError("split evidence requires a valid split and model manifest")
     version = 4 if source_split is not None else (3 if model_manifest is not None else (2 if source_rows is not None else 1))
+    if token_lengths is not None:
+        if version != 4 or source_split != "test":
+            raise ValueError("observed token lengths require Test source evidence")
+        version = 5
     if version >= 3:
         if source_rows is None:
             raise ValueError("model manifest requires source rows")
@@ -79,6 +91,7 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                          or any(ch not in "0123456789abcdef" for ch in source_dataset_sha256)):
         raise ValueError("invalid source dataset digest")
     source_iter = iter(source_rows) if version >= 2 else None
+    token_iter = iter(token_lengths) if version == 5 else None
     source_hash = hashlib.sha256()
     prior_rowid = None
     run_id = uuid.uuid4().hex
@@ -104,7 +117,7 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                 header["source_scope"] = "SQLITE_LOGICAL_LOAD_SNAPSHOT"
             if version >= 3:
                 header["model_manifest"] = model_manifest
-            if version == 4:
+            if version >= 4:
                 header["source_split"] = source_split
             header_bytes = _line(header)
             stream.write(header_bytes)
@@ -126,6 +139,10 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                         source_hash.update(source_line(rowid, truth, input_digest))
                         row["sqlite_rowid"] = rowid
                         row["stored_truth"] = truth
+                    if token_iter is not None:
+                        lengths = next(token_iter, sentinel)
+                        validate_token_lengths(lengths, max_length)
+                        row["tokens"] = lengths
                     expected = row["prediction"].encode("utf-8")
                     if line not in (expected + b"\n", expected + b"\r\n"):
                         raise ValueError("prediction evidence TSV label mismatch")
@@ -134,6 +151,8 @@ def publish_prediction_evidence(directory, *, inputs, predictions, ranked,
                     rows_hash.update(encoded)
                     stream.write(encoded)
                     count += 1
+            if token_iter is not None and next(token_iter, sentinel) is not sentinel:
+                raise ValueError("observed token lengths count mismatch")
             footer = {"type": "complete", "run_id": run_id,
                       "row_count": count, "rows_sha256": rows_hash.hexdigest(),
                       "legacy_tsv_sha256": tsv_hash.hexdigest()}

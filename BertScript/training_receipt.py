@@ -13,6 +13,7 @@ import time
 import uuid
 
 from BertScript.evaluation_snapshot import MODEL_TYPES, _label, _digest_json
+from BertScript.training_input_observation import DEV_LIMIT, validate_loaded_data
 from BertScript.training_checkpoint_observation import (
     capture_checkpoint_baseline, observe_returned_checkpoint,
 )
@@ -36,7 +37,7 @@ def summarize_prepared_rows(labels, rows):
 
 
 def build_training_receipt(*, labels, train_rows, dev_rows, model_type, max_length,
-                           batch_size, epochs, evaluation_strategy, save_only_model):
+                           batch_size, epochs, evaluation_strategy, save_only_model, loaded_data=None):
     labels = [_label(label) for label in labels]
     if not labels or len(set(labels)) != len(labels) or model_type not in MODEL_TYPES:
         raise ValueError("invalid training label space or model type")
@@ -48,13 +49,16 @@ def build_training_receipt(*, labels, train_rows, dev_rows, model_type, max_leng
     dev = summarize_prepared_rows(labels, dev_rows)
     if not train["total_prepared_rows"] or (bool(dev["total_prepared_rows"]) != (evaluation_strategy == "steps")):
         raise ValueError("inconsistent prepared splits")
+    if loaded_data is not None:
+        validate_loaded_data(loaded_data, {"train": train, "dev": dev}, DEV_LIMIT)
     return {
-        "schema_version": 1, "run_id": uuid.uuid4().hex,
+        "schema_version": 3 if loaded_data is not None else 1,
+        **({"loaded_data": loaded_data} if loaded_data is not None else {}), "run_id": uuid.uuid4().hex,
         "scope": "PREPARED_TRAINER_INPUTS", "model_type": model_type,
         "ordered_labels_sha256": _digest_json(labels),
         "configuration": {"max_length": max_length, "batch_size_per_device": batch_size,
                           "requested_epochs": epochs, "evaluation_strategy": evaluation_strategy,
-                          "save_only_model": save_only_model, "dev_row_limit": 100000},
+                          "save_only_model": save_only_model, "dev_row_limit": DEV_LIMIT},
         "splits": {"train": train, "dev": dev},
         "source_documents_verified": False, "optimizer_exposure_verified": False,
         "checkpoint_verified": False, "independent_test_verified": False,
@@ -101,7 +105,8 @@ def run_training_with_receipt(trainer, directory, prepared, *, output_dir=None):
     baseline = None
     if output_dir is not None:
         baseline = capture_checkpoint_baseline(output_dir)
-        payload["schema_version"] = 2
+        payload["schema_version"] = max(2, payload["schema_version"])
+    if payload["schema_version"] >= 2:
         payload["checkpoint_observation"] = {"status": "NOT_ATTEMPTED", "model_manifest": None}
     _write_receipt(path, payload)
     start = time.monotonic()
@@ -121,7 +126,7 @@ def run_training_with_receipt(trainer, directory, prepared, *, output_dir=None):
     payload.update(status="TRAIN_CALL_RETURNED", finished_at=_now(),
                    elapsed_seconds=time.monotonic() - start,
                    reported_global_step=step if type(step) is int and step >= 0 else None)
-    if output_dir is not None:
+    if payload["schema_version"] >= 2:
         payload["checkpoint_observation"] = observe_returned_checkpoint(
             output_dir, baseline, payload["reported_global_step"], prepared)
     _write_receipt(path, payload)

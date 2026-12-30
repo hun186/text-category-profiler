@@ -857,6 +857,7 @@ class DatasetGenerator:
                  split_seed = None,
                  split_documents = None,
                  prepared_fixed_test = None,
+                 publish_output_binding = False,
                  ):
         self.df = df
         self.OUTPUTMAIN = OUTPUTMAIN
@@ -874,6 +875,7 @@ class DatasetGenerator:
         self.split_seed = split_seed
         self.split_documents = split_documents
         self.prepared_fixed_test = prepared_fixed_test
+        self.publish_output_binding = publish_output_binding
         if datasetCountOFN == None:
             self.datasetCountOFN = os.path.join("dataset","dataset.txt")
         else:
@@ -1114,6 +1116,10 @@ class DatasetGenerator:
             path = publish_dataset_count_evidence(
                 os.path.join(self.datasetSubDir, "OnlyForRecord"), evidence.finish())
             info(f"Dataset count evidence: {path.name}")
+            if self.publish_output_binding:
+                from BertScript.stage1_output_capture import capture_generated_output
+                binding = capture_generated_output(self.datasetSubDir, path)
+                info(f"Stage 1 SQL output evidence: {binding.name}")
         try:
             with open(os.path.join(
                 self.datasetSubDir,"OnlyForRecord", "nDict.json"),
@@ -1459,6 +1465,7 @@ def main(argv=None):
                      nProcess=nProcess,
                      cli_args=args,
                      evidence=evidence,
+                     publish_output_binding=evidence is not None,
                      datasetSubDir=args.BertDatasetSubDir).run()
     
     elapsed = time.time()-context.stage_start_time

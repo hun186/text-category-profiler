@@ -55,6 +55,30 @@ def _local_predictor(checkpoint, max_length):
     return classifier
 
 
+def _observe_pipeline_chunk(predict, inputs):
+    """Measure the actual pipeline-preprocessed ids before model execution."""
+    original = predict.preprocess
+    lengths = []
+
+    def preprocess(text, **kwargs):
+        if len(lengths) >= len(inputs) or inputs[len(lengths)] != text:
+            raise ValueError("pipeline input order differs from the observed cohort")
+        prepared = original(text, **kwargs)
+        options = dict(kwargs, truncation=False, padding=False, verbose=False)
+        before = len(predict.tokenizer(text, **options)["input_ids"])
+        lengths.append({"before": before, "after": len(prepared["input_ids"][0])})
+        return prepared
+
+    predict.preprocess = preprocess
+    try:
+        predictions = predict(inputs, num_workers=0, top_k=5)
+    finally:
+        predict.preprocess = original
+    if len(lengths) != len(inputs):
+        raise ValueError("pipeline preprocess did not observe every document")
+    return predictions, lengths
+
+
 def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
                        predictor_factory=_local_predictor, stage1_output_evidence=None, autobiographical=False):
     """Generate one new evidence pair in an explicitly selected offline copy.
@@ -107,13 +131,19 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
     manifest = capture_model_manifest(checkpoint, model_type=model_type, label_path=labels)
     predict = predictor_factory(checkpoint.resolve(strict=True), max_length)
     predictions = []
+    ranked = autobiographical and hasattr(predict, "preprocess") and hasattr(predict, "tokenizer")
+    token_lengths = [] if ranked else None
     for start in range(0, len(inputs), PREDICTION_CHUNK):
         chunk = inputs[start:start + PREDICTION_CHUNK]
-        result = predict(chunk)
+        if ranked:
+            result, lengths = _observe_pipeline_chunk(predict, chunk)
+            token_lengths.extend(lengths)
+        else:
+            result = predict(chunk)
         if not isinstance(result, list) or len(result) != len(chunk):
             raise ValueError("prediction chunk count mismatch")
         for pos, (value, text) in enumerate(zip(result, chunk), start):
-            _record(pos, text, value, False)
+            _record(pos, text, value, ranked)
         predictions.extend(result)
     if (capture_model_manifest(checkpoint, model_type=model_type, label_path=labels) != manifest
             or (_copy_state(database), _regular_copy_state(labels)) != before):
@@ -125,13 +155,15 @@ def predict_split_copy(directory, *, split, checkpoint, model_type, max_length,
         with tsv.open("xb") as stream:
             owned_tsv = True
             for value in predictions:
+                if ranked:
+                    value = max(value, key=lambda candidate: candidate["score"])
                 stream.write(value["label"].encode("utf-8") + b"\n")
             stream.flush()
             os.fsync(stream.fileno())
         evidence = publish_prediction_evidence(
-            root, inputs=inputs, predictions=predictions, ranked=False,
+            root, inputs=inputs, predictions=predictions, ranked=ranked,
             result_path=tsv, max_length=max_length, source_rows=rows,
-            source_dataset_sha256=digest, model_manifest=manifest, source_split=split)
+            source_dataset_sha256=digest, model_manifest=manifest, source_split=split, token_lengths=token_lengths)
         evaluation = evaluate_content_matched_copy(root, evidence, split=split, autobiographical=autobiographical)
         if (_copy_state(database), _regular_copy_state(labels)) != before:
             raise ValueError("offline source changed during publication")

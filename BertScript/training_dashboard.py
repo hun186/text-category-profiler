@@ -11,6 +11,10 @@ from BertScript.evaluation_snapshot import MODEL_TYPES
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
 from BertScript.training_stored_support import stored_train_support
 from BertScript.training_prepared_support import prepared_support
+from BertScript.prediction_review import (
+    PAGE as REVIEW_SIZE, MODES as REVIEW_MODES, SORTS as REVIEW_SORTS,
+    REVIEW_PAGE, DETAIL_PAGE, review_page, read_review_text,
+)
 from BertScript.dataset_count_dashboard import load_view, load_content_view, OBSERVATIONS, PAGE as DATASET_PAGE
 from BertScript.dataset_count_dashboard import (
     LINEAGE_PAGE, SOURCE_NAMES, SPLIT_NAMES, joint_label_rows, matched_stage1_support,
@@ -109,6 +113,9 @@ code{overflow-wrap:anywhere} nav{display:flex;gap:16px;margin-top:14px}
 {% if autobiographical %}
 <p>每份提供的文本是一個文件級測試輸入。人工真值用於評估，未標註文件只統計預測，模型標籤空間外的真值另列。模型推論長度上限 {{ evidence.observed_max_length }} token，長文可能截斷。泛化結論仍受類別支持數、代表性及測試獨立性限制。</p>
 <p>自傳測試組指紋 <code>{{ evidence.autobiographical_cohort_sha256 }}</code>。</p>
+{% if evidence.token_observation %}
+<p>已觀測截斷 {{ evidence.token_observation.total_truncated }} 份。其中誤判 {{ evidence.token_observation.by_outcome.get("incorrect", 0) }} 份，未標註 {{ evidence.token_observation.by_outcome.get("unlabeled", 0) }} 份。</p>
+{% else %}<p>這次預測證據沒有逐筆 token 長度觀測。</p>{% endif %}
 {% else %}<p>離線 {{ report.split|upper }} / fragment（片段級）診斷；Split 由操作者指定，並非已驗證來源。{% if evidence.captured_source_split_matches %}已核對 v4 證據內的來源 Split 聲明。{% endif %}所有輸入摘要與預測 TSV 已核對。
 不證明獨立測試、真值來源、模型實際載入或訓練血緣。資料僅在啟動時讀取，不代表即時狀態。</p>{% endif %}
 <p>Prediction Run ID：<code>{{ evidence.run_id }}</code></p>
@@ -135,7 +142,7 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 <p>集中比例以該類別的全部 Train 樣本為分母。提示使用明列的門檻供人工檢視，無法從樣本數或重疊推定效能成因。</p>
 <h3>按可追溯 Train 文件數分層</h3>
 <div class="scroll"><table><thead><tr><th>文件數</th><th>類別數</th><th>Test Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
-{% for group in report.training_strata.strata %}{% if group.label_count %}<tr><td>{{ '未驗證' if group.key == 'unknown' else ('0' if group.key == 'zero' else group.key) }}</td><td>{{ group.label_count }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro.f1.value) }}</td><td>{{ percent(group.weighted.f1.value) }}</td></tr>{% endif %}{% endfor %}
+{% for group in report.training_strata.strata %}{% if group.label_count %}<tr><td>{{ '未驗證' if group.key == 'unknown' else ('0' if group.key == 'zero' else group.key) }}</td><td>{{ group.label_count }}</td><td>{% if review_available %}<a href="{{ url_for('prediction_review',run=selected_run,mode='all',stratum=group.key) }}">{{ group.support }}</a>{% else %}{{ group.support }}{% endif %}</td><td>{{ percent(group.macro.f1.value) }}</td><td>{{ percent(group.weighted.f1.value) }}</td></tr>{% endif %}{% endfor %}
 </tbody></table></div>
 {% elif joint_requested %}<p>此評估未配對到吻合的產製來源證據，文件與效能的聯合診斷未驗證。</p>
 {% else %}<p>原始訓練文件數未知。</p>{% endif %}
@@ -150,9 +157,22 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 <h2>Training Receipt 準備列數分層</h2>
 <p>明確選定批次 <a href="{{ url_for('run_detail',run_id=prepared.run_id) }}">{{ prepared.run_id }}</a>，紀錄指紋 <code>{{ prepared.receipt_sha256 }}</code>。已核對 Catalog 與完整觀測模型 Manifest；非因果血緣證明。</p>
 <p>Train 準備 {{ prepared.train_total }} 列；Dev 準備 {{ prepared.dev_total }} 列。訓練 max_length {{ prepared.train_max_length }}；推論 max_length {{ prepared.prediction_max_length }}。{% if prepared.train_max_length != prepared.prediction_max_length %}長度設定不同。{% endif %}非實際 optimizer 曝露或原始文件數。</p>
+{% if prepared.loaded_data %}
+<h3>訓練資料載入與前處理</h3>
+<p>Stage 1 載入時關聯 {{ prepared.loaded_data.stage1.status }}。{% if prepared.matched_stage1 %}已核對同一產製批次，可檢視<a href="{{ url_for('dataset_lineage') }}">文件、切片、去重與增廣</a>。{% endif %}Optimizer 實際曝光量未驗證。</p>
+<div class="scroll"><table><thead><tr><th>集合</th><th>SQLite 儲存</th><th>載入前處理</th><th>已準備</th><th>達 Dev 上限排除</th><th>截斷</th></tr></thead><tbody>
+{% for split, row in prepared.loaded_data.splits.items() %}<tr><td>{{ split|upper }}</td><td>{{ row.stored_rows }}</td><td>{{ row.loaded_rows }}</td><td>{{ prepared.train_total if split == 'train' else prepared.dev_total }}</td><td>{{ row.excluded_by_limit }}</td><td>{{ row.truncated_rows }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
 <div class="scroll"><table><thead><tr><th>Train 準備列數區間</th><th>類別數</th><th>有評估支持類別</th><th>評估 Support</th><th>Macro F1</th><th>Weighted F1</th></tr></thead><tbody>
 {% for group in prepared.strata %}<tr><td>{{ group.range }}</td><td>{{ group.label_count }}</td><td>{{ group.supported_labels }}</td><td>{{ group.support }}</td><td>{{ percent(group.macro_f1.value) }}</td><td>{{ percent(group.weighted_f1.value) }}</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}
+{% if review_available %}
+<h2>錯誤與混淆類別覆核</h2>
+<p><a href="{{ url_for('prediction_review',run=selected_run,mode='incorrect') }}">檢視誤判</a> ｜ <a href="{{ url_for('prediction_review',run=selected_run,mode='unlabeled') }}">檢視未標註</a> ｜ <a href="{{ url_for('prediction_review',run=selected_run,mode='all') }}">全部樣本</a></p>
+{% if confusion %}
+<table><thead><tr><th>真值</th><th>預測</th><th>誤判數</th></tr></thead><tbody>
+{% for item in confusion %}<tr><td>{{ item.truth }}</td><td>{{ item.prediction }}</td><td><a href="{{ url_for('prediction_review',run=selected_run,mode='incorrect',truth=item.truth,predicted=item.prediction) }}">{{ item.count }}</a></td></tr>{% endfor %}
+</tbody></table>{% endif %}{% endif %}
 <h2>逐類別指標</h2><div class="scroll"><table{% if joint %} style="min-width:1150px"{% endif %}><thead><tr><th>類別</th>{% if joint %}<th>讀入文件／切片</th><th>Train 文件／原有切片／增廣</th><th>診斷提示</th>{% endif %}{% if train_support %}<th>Train 儲存列數</th>{% endif %}{% if prepared %}<th>Train 準備列數</th><th>Dev 準備列數</th>{% endif %}<th>Support</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>
 {% for row in rows %}<tr><td>{{ row.label }}</td>{% if joint %}{% set source=row.lineage %}
 <td>{% if source and source.reader %}{{ source.reader.documents }} 份／{{ source.reader.segments }} 個已觀測切片
@@ -162,7 +182,12 @@ Macro F1 有定義類別 {{ report.macro.f1.defined_labels }}。未定義指標�
 {% if source.unknown_train_rows %}<br>{{ source.unknown_train_rows }} 筆文件身分未驗證{% endif %}
 {% if source.concentration is not none %}<br>單一文件最高占比 {{ percent(source.concentration) }}{% endif %}
 {% else %}0 筆 Train 樣本{% endif %}</td>
-<td>{% for flag in row.flags %}{{ flag }}<br>{% else %}—{% endfor %}</td>{% endif %}{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}{% if prepared %}<td>{{ prepared.train_per_label[row.label] }}</td><td>{{ prepared.dev_per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 8 + (1 if train_support else 0) + (2 if prepared else 0) + (3 if joint else 0) }}">無此頁資料</td></tr>{% endfor %}
+<td>{% for flag in row.flags %}{{ flag }}<br>{% else %}—{% endfor %}</td>{% endif %}{% if train_support %}<td>{{ train_support.per_label[row.label] }}</td>{% endif %}{% if prepared %}<td>{{ prepared.train_per_label[row.label] }}</td><td>{{ prepared.dev_per_label[row.label] }}</td>{% endif %}<td>{{ row.support }}</td>
+{% if review_available %}
+<td><a href="{{ url_for('prediction_review',run=selected_run,mode='tp',truth=row.label) }}">{{ row.tp }}</a></td>
+<td><a href="{{ url_for('prediction_review',run=selected_run,mode='fp',predicted=row.label) }}">{{ row.fp }}</a></td>
+<td><a href="{{ url_for('prediction_review',run=selected_run,mode='fn',truth=row.label) }}">{{ row.fn }}</a></td>
+{% else %}<td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td>{% endif %}<td>{{ percent(row.precision) }}</td><td>{{ percent(row.recall) }}</td><td>{{ percent(row.f1) }}</td></tr>{% else %}<tr><td colspan="{{ 8 + (1 if train_support else 0) + (2 if prepared else 0) + (3 if joint else 0) }}">無此頁資料</td></tr>{% endfor %}
 </tbody></table></div>
 <nav>{% if previous is not none %}<a href="{{ url_for('evaluation',offset=previous,run=selected_run) }}">上一頁</a>{% endif %}
 <span>起始位置 {{ offset }} / {{ report.model_labels|length }}</span>
@@ -249,17 +274,19 @@ def _cross_split_diagnostics(evaluations):
     return rows, same_model, overlaps, gaps
 
 
+def _same_population(first, second):
+    return (all(first[key] == second[key]
+                for key in ("population_sha256", "ordered_labels_sha256", "row_count"))
+            and all(first["report"][key] == second["report"][key] for key in ("split", "unit")))
+
+
 def _comparison_rows(evaluations):
     baseline = next(iter(evaluations.values()))
     baseline_report = baseline["report"]
     result = []
     for evidence in evaluations.values():
         report = evidence["report"]
-        same = (evidence["population_sha256"] == baseline["population_sha256"]
-                and evidence["ordered_labels_sha256"] == baseline["ordered_labels_sha256"]
-                and evidence["row_count"] == baseline["row_count"]
-                and report["split"] == baseline_report["split"]
-                and report["unit"] == baseline_report["unit"])
+        same = _same_population(evidence, baseline)
         first = evidence is baseline
         def difference(value, reference):
             return value - reference if same and not first and value is not None and reference is not None else None
@@ -302,7 +329,8 @@ def _matching_training_runs(catalog, manifest):
             return matches
 
 
-def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None, dataset_content_baseline=None, autobiographical=False):
+def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), split_copies=(), train_inventory_copy=None, training_receipt_copy=None, dataset_count_copy=None, dataset_content_baseline=None, autobiographical=False,
+               review_predictions=False, review_text=False):
     """Validate the explicit snapshot before exposing any route."""
     from flask import Flask, abort, render_template_string, request
 
@@ -318,6 +346,11 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         dataset_view = load_view(*dataset_count_copy) if dataset_count_copy is not None else None
     if type(autobiographical) is not bool or (autobiographical and (evaluation_copy is None or split_copies)):
         raise ValueError("autobiographical validation requires explicit Test evaluation copies")
+    if type(review_predictions) is not bool or type(review_text) is not bool:
+        raise ValueError("invalid evaluation review options")
+    review_available = review_predictions or review_text
+    if review_available and evaluation_copy is None:
+        raise ValueError("review requires an explicit evaluation copy")
     stage1_support = matched_stage1_support(dataset_view, content_view) if not autobiographical else None
     # Explicit offline pairs only; all validate before any route is exposed.
     if (not isinstance(comparison_copies, (tuple, list))
@@ -346,6 +379,8 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             options["stage1_support"] = stage1_support
         if autobiographical:
             options["autobiographical"] = True
+        if review_available:
+            options["collect_review"] = True
         evidence = evaluate_content_matched_copy(directory, evidence_path, **options)
         run_id = evidence["run_id"]
         if run_id in evaluations:
@@ -355,7 +390,7 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
     primary_run = next(iter(evaluations), None)
     train_support = (stored_train_support(train_inventory_copy, evaluations[primary_run]["report"])
                      if train_inventory_copy is not None else None)
-    prepared = (prepared_support(training_receipt_copy, catalog, evaluations[primary_run])
+    prepared = (prepared_support(training_receipt_copy, catalog, evaluations[primary_run], content=content_view)
                 if training_receipt_copy is not None else None)
     cross_split_available = bool(split_copies)
     comparison_available = len(evaluations) > 1 and not cross_split_available
@@ -461,7 +496,11 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
         page = report["per_label"][offset:offset+PAGE_SIZE]
         if joint:
             page = joint_label_rows(page, stage1_support["rows"])
+        confusion = (sorted((item for item in report["confusion"] if item["truth"] != item["prediction"]),
+                            key=lambda item: (-item["count"], item["truth"], item["prediction"]))[:REVIEW_SIZE]
+                     if review_available else [])
         return render_template_string(_EVALUATION_PAGE, evidence=evidence, report=report,
+            review_available=review_available, confusion=confusion,
             joint=joint, joint_requested=dataset_view is not None and not autobiographical,
             autobiographical=autobiographical,
             manifest=evidence['observed_model_manifest'], matches=associations[selected_run],
@@ -470,6 +509,69 @@ def create_app(snapshot_path, *, evaluation_copy=None, comparison_copies=(), spl
             rows=page, offset=offset,
             previous=max(0, offset-PAGE_SIZE) if offset else None,
             next_offset=offset+PAGE_SIZE if offset+PAGE_SIZE < len(report["per_label"]) else None)
+
+    @app.route("/evaluation/review", methods=["GET"])
+    def prediction_review():
+        if not review_available:
+            abort(404)
+        if set(request.args) - {"run", "mode", "truth", "predicted", "offset", "order", "stratum", "position"} or any(
+                len(request.args.getlist(key)) != 1 for key in request.args):
+            abort(400)
+        run = request.args.get("run", primary_run)
+        offset = request.args.get("offset", "0")
+        if not _RUN_ID.fullmatch(run) or not re.fullmatch(r"[0-9]{1,5}", offset):
+            abort(400)
+        evidence = evaluations.get(run)
+        if evidence is None:
+            abort(404)
+        mode = request.args.get("mode", "incorrect")
+        truth, predicted = request.args.get("truth", ""), request.args.get("predicted", "")
+        stratum, order = request.args.get("stratum", ""), request.args.get("order", "position")
+        position = request.args.get("position", "")
+        if position and not re.fullmatch(r"[1-9][0-9]{0,4}", position):
+            abort(400)
+        filters = dict(run=run, mode=mode, truth=truth, predicted=predicted,
+                       stratum=stratum, order=order, position=position)
+        offset = int(offset)
+        try:
+            total, rows, strata = review_page(evidence, mode, truth, predicted, offset,
+                stratum=stratum, order=order, position=int(position) - 1 if position else None)
+        except ValueError:
+            abort(400)
+        return render_template_string(REVIEW_PAGE, **filters, filters=filters, strata=strata,
+            total=total, rows=rows, modes=REVIEW_MODES, sorts=REVIEW_SORTS, split=evidence["report"]["split"],
+            labels=evidence["report"]["model_labels"], previous=max(0, offset-REVIEW_SIZE) if offset else None,
+            next_offset=offset+REVIEW_SIZE if offset+REVIEW_SIZE < total else None)
+
+    @app.route("/evaluation/review/<run>/<int:position>", methods=["GET"])
+    def prediction_review_detail(run, position):
+        if not review_available:
+            abort(404)
+        if request.args or not _RUN_ID.fullmatch(run):
+            abort(400)
+        evidence = evaluations.get(run)
+        if evidence is None or not 0 <= position < len(evidence["review_rows"]):
+            abort(404)
+        row = evidence["review_rows"][position]
+        text = None
+        if review_text:
+            try:
+                text = read_review_text(evidence["review_source_state"], row)
+            except ValueError:
+                abort(409, "Selected offline Test input changed after evaluation.")
+        scores = row["scores"]
+        margin = scores[0]["score"] - scores[1]["score"] if len(scores) > 1 else None
+        comparisons = []
+        for other_run, other in evaluations.items():
+            if other_run != run and _same_population(evidence, other):
+                matched = other["review_rows"][position]
+                manifest = other["observed_model_manifest"]
+                comparisons.append(dict(run=other_run, checkpoint=manifest["checkpoint"] if manifest else "未觀測 checkpoint",
+                                        prediction=matched["prediction"], tokens=matched["tokens"]))
+        return render_template_string(DETAIL_PAGE, run=run, row=row, text=text, margin=margin,
+            split=evidence["report"]["split"], outcome=REVIEW_MODES[row["outcome"]],
+            manifest=evidence["observed_model_manifest"], max_length=evidence["observed_max_length"],
+            population=evidence["population_sha256"], comparisons=comparisons)
 
     @app.route("/comparison", methods=["GET"])
     def comparison():
@@ -561,6 +663,8 @@ def main(argv=None):
     serve.add_argument("--dataset-content-baseline", help="Explicit baseline for the same offline Stage 1 receipt")
     serve.add_argument("--autobiographical-validation", action="store_true",
                        help="Evaluate explicit autobiographical Test copies at document level")
+    serve.add_argument("--review-predictions", action="store_true", help="Enable bounded local prediction drill-down")
+    serve.add_argument("--review-text", action="store_true", help="Also allow viewing text from the selected local copies")
     args = parser.parse_args(argv)
     if args.command == "build":
         print(create_training_catalog_snapshot(args.source, args.destination))
@@ -582,6 +686,12 @@ def main(argv=None):
     if args.autobiographical_validation and (not args.evaluation_copy or args.split_copy):
         parser.error("--autobiographical-validation requires Test evaluation copies")
     options = {"evaluation_copy": args.evaluation_copy}
+    if (args.review_predictions or args.review_text) and not args.evaluation_copy:
+        parser.error("review requires explicit evaluation copies")
+    if args.review_predictions:
+        options["review_predictions"] = True
+    if args.review_text:
+        options["review_text"] = True
     if args.autobiographical_validation:
         options["autobiographical"] = True
     if args.dataset_content_baseline is not None:

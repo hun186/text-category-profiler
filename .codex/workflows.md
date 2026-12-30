@@ -337,3 +337,7 @@ python -m BertScript.training_dashboard serve --snapshot /isolated/catalog.json 
 ```
 
 Use the printed prediction evidence filename in the Dashboard command. For multiple checkpoints, independently copy the prepared `test.sql3`, `TopicAnalysis_LabelList.txt` and `autobiographical-cohort.json` to a fresh directory for each prediction. Add `--compare-copy DIRECTORY EVIDENCE` for each additional evaluation. The existing comparison controls show metric differences only for the same evaluated population and model label order. Test `python -m unittest tests.test_autobiographical_validation tests.test_split_prediction tests.test_training_dashboard` using synthetic texts and an injected prediction function. Representative annotated and unlabelled material, real checkpoints and Windows/H100/private WorkPool acceptance remain pending.
+
+### BL-003 整合實機驗收
+
+使用 [BL-003 實機驗收](bl003-acceptance.md) 執行代表性來源與單次切分策略比較、可選近似文件候選、自傳的多 checkpoint 離線驗證、既有訓練收據與 Dashboard 驗收。使用 Python 3.11。輕量回歸為 `python -m unittest tests.test_training_receipt tests.test_document_split_experiment tests.test_autobiographical_validation tests.test_training_dashboard tests.test_near_document_overlap`。實機驗收需要授權的文件副本、既有封存訓練產物、真實 checkpoints 及適用主機。

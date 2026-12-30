@@ -5,13 +5,16 @@ import json
 import math
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from BertScript.evaluation_snapshot import _digest_json
+from BertScript.training_input_observation import DEV_LIMIT, observe_training_split, stage1_match
 from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
+from BertScript.training_receipt_reader import read_training_receipt_copy
 
 
 class TrainingReceiptTests(unittest.TestCase):
@@ -88,14 +91,24 @@ class TrainingReceiptTests(unittest.TestCase):
         source = Path("BertScript/TextClassification_transformers.py")
         tree = ast.parse(source.read_text(encoding="utf-8"))
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and
-                 n.name in ("trainModel", "validation_runtime_config", "optimizer_checkpoint_config")]
+                 n.name in ("trainModel", "tokenize_text", "validation_runtime_config", "optimizer_checkpoint_config")]
+        for name, rows in (("train", [("B", "x" * 300), ("B", "short")]), ("dev", [("A", "sample")])):
+            with contextlib.closing(sqlite3.connect(self.root / f"{name}.sql3")) as db, db:
+                db.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
+                db.executemany("INSERT INTO sampleSrc VALUES (?,?)", rows)
+
+        def tokenize(text, truncation, max_length=None, **kwargs):
+            tokens = list(text)
+            return {"input_ids": tokens[:max_length] if truncation else tokens}
+
         for enabled in (False, True):
             received = []
             def trainer_factory(model, args, **kwargs):
                 received.append(kwargs)
                 return SimpleNamespace(train=lambda: None, state=SimpleNamespace(global_step=3))
-            env = dict(os=os, math=math, outputDir=str(self.root), datasetDir=str(self.root),
-                       model_checkpoint="fixture", tokenizer=object(),
+            env = dict(os=os, math=math, Path=Path, outputDir=str(self.root), datasetDir=str(self.root),
+                       model_checkpoint="fixture", tokenizer=tokenize, DEV_LIMIT=DEV_LIMIT,
+                       observe_training_split=observe_training_split, stage1_match=stage1_match,
                        args=SimpleNamespace(ModelType="PytorchMMBERT", MaxSeqLength=256,
                                             SaveOptimizer=False, CaptureTrainingEvidence=enabled),
                        getTopicLabelList=lambda _: ["A", "B", "C"],
@@ -114,11 +127,31 @@ class TrainingReceiptTests(unittest.TestCase):
             paths = list((self.root / "logs").glob("training-evidence-*.json"))
             self.assertEqual(len(paths), int(enabled))
             if enabled:
-                result = json.loads(paths[0].read_text())
+                result = read_training_receipt_copy(paths[0])
                 self.assertEqual(result["status"], "TRAIN_CALL_RETURNED")
                 self.assertEqual(result["splits"]["train"]["total_prepared_rows"], 2)
-                self.assertEqual(result["schema_version"], 2)
+                self.assertEqual(result["schema_version"], 3)
                 self.assertEqual(result["checkpoint_observation"]["status"], "NO_STEP_CHECKPOINT")
+                data = result["loaded_data"]
+                self.assertEqual(data["stage1"], {"status": "UNAVAILABLE"})
+                self.assertEqual(data["splits"]["train"]["truncated_rows"], 1)
+                self.assertEqual(data["splits"]["train"]["stored_sha256"], data["splits"]["train"]["loaded_sha256"])
+                self.assertEqual(len(received[0]["train_dataset"][0]["input_ids"]), 256)
+
+    def test_dev_cap_missing_and_invalid_storage_are_distinguished(self):
+        dev = self.root / "dev.sql3"
+        encode = lambda text: {"input_ids": list(text[:2])}
+        rows, observed = observe_training_split(dev, {"A": 0}, encode, len, limit=2, optional=True)
+        self.assertEqual((rows, observed["storage"]), ([], "ABSENT"))
+        with contextlib.closing(sqlite3.connect(dev)) as db, db:
+            db.execute("CREATE TABLE sampleSrc (OutLabel TEXT, text TEXT)")
+            db.executemany("INSERT INTO sampleSrc VALUES (?,?)", [("A", "first"), ("A", "ok"), ("UNKNOWN", "third")])
+        rows, observed = observe_training_split(dev, {"A": 0}, encode, len, limit=2, optional=True)
+        self.assertEqual((len(rows), observed["stored_rows"], observed["excluded_by_limit"],
+                          observed["truncated_rows"]), (2, 3, 1, 1))
+        self.assertNotEqual(observed["stored_sha256"], observed["loaded_sha256"])
+        with self.assertRaises(KeyError):
+            observe_training_split(dev, {"A": 0}, encode, len, optional=True)
 
 
 if __name__ == "__main__":

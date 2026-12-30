@@ -227,14 +227,14 @@ def _validate_split_lineage(per_stage, observations, combined, components):
             raise ValueError("inconsistent per-label split lineage")
 
 
-def read_dataset_count_evidence(path):
+def read_dataset_count_evidence(path, *, state=_regular_copy_state):
     """Validate canonical bytes, checksum, exact schema and count conservation."""
     path = Path(path)
     match = _NAME.fullmatch(path.name)
     if match is None:
         raise ValueError("dataset count evidence filename required")
     try:
-        before = _regular_copy_state(path)
+        before = state(path)
         with path.open("rb") as stream:
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
@@ -242,7 +242,7 @@ def read_dataset_count_evidence(path):
         record = json.loads(raw)
         if not isinstance(record, dict) or _canonical(record) + b"\n" != raw:
             raise ValueError("noncanonical dataset count evidence")
-        if _regular_copy_state(path) != before:
+        if state(path) != before:
             raise ValueError("dataset count evidence changed during read")
         digest = record.pop("receipt_sha256", None)
         if digest != hashlib.sha256(_canonical(record)).hexdigest():
