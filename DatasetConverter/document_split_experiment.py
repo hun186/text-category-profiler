@@ -16,6 +16,7 @@ from BertScript.dataset_count_evidence_reader import read_dataset_count_evidence
 from BertScript.evaluation_snapshot import MAX_LABEL_BYTES, _read_labels
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.document_split import split_document_groups
+from DatasetConverter.near_document_overlap import audit_near_documents
 from DatasetConverter.sources.sample_sources import open_offline_source_sqlite
 from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
 from text_category_profiler.filesystem.no_replace import _is_link_or_reparse
@@ -91,7 +92,11 @@ def run_experiment(args):
     if not (0 <= args.seed <= 2**32 - 1 and 0 <= args.augment_to and 1 <= args.min_length <= args.width):
         raise ValueError("invalid seed, width, minimum length or augmentation goal")
 
+    near_manifest = getattr(args, "near_document_manifest", None)
+    near_overlap = audit_near_documents(near_manifest) if near_manifest else None
     output.mkdir()
+    if near_overlap is not None:
+        _write_json(output / "near-document-overlap.json", near_overlap)
     capture = SimpleNamespace(CaptureDatasetEvidence=True)
     settings = {
         "LabelList": labels, "tpcTree": [], "WIDTH": args.width,
@@ -181,6 +186,7 @@ def main(argv=None):
     parser.add_argument("--width", type=int, default=256)
     parser.add_argument("--min-length", type=int, default=1)
     parser.add_argument("--augment-to", type=int, default=0)
+    parser.add_argument("--near-document-manifest", help="Optional independent export with explicit document split assignments")
     args = parser.parse_args(argv)
     try:
         result = run_experiment(args)

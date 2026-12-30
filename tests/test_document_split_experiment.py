@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import pandas as pd
@@ -14,8 +15,11 @@ from BertScript.dataset_content_receipt import capture_content_baseline, read_co
 from BertScript.prediction_evidence import publish_prediction_evidence
 from BertScript.prediction_source import load_prediction_source
 from BertScript.split_prediction import predict_split_copy
+from BertScript.stage1_output_capture import capture_generated_output
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app
+from BertScript.training_input_observation import observe_training_split, stage1_match
+from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, document_content_key
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.document_split import split_document_groups
@@ -101,8 +105,14 @@ class DocumentSplitExperimentTests(unittest.TestCase):
     def test_cli_comparison_writers_and_joint_dashboard_binding(self):
         source_before = {p: p.read_bytes() for p in self.source.rglob("*") if p.is_file()}
         output = self.root / "compare"
-        result = self.invoke(output)
+        documents = self.root / "full-documents.jsonl"
+        documents.write_text(
+            '{"id":"doc_01","split":"train","text":"相同文本可跨集合出現"}\n'
+            '{"id":"doc_02","split":"test","text":"相同文本可跨集合出現"}\n', encoding="utf-8")
+        result = self.invoke(output, "--near-document-manifest", str(documents))
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr)
+        near = json.loads((output / "near-document-overlap.json").read_bytes())
+        self.assertEqual(near["matching_candidates"], 1)
         report = json.loads((output / "comparison.json").read_bytes())
         self.assertEqual(set(report["strategies"]), {"legacy", "grouped"})
         self.assertGreater(report["peak_process_rss_bytes"], 0)
@@ -126,6 +136,18 @@ class DocumentSplitExperimentTests(unittest.TestCase):
                          read_content_baseline(again / "grouped/output-content.json")["splits"])
 
         train = output / "grouped"
+        produced = capture_generated_output(train, output / grouped["count_evidence"])
+        self.assertEqual(read_content_baseline(produced), read_content_baseline(content))
+        observed, prepared = {}, {}
+        for split in ("train", "dev"):
+            prepared[split], observed[split] = observe_training_split(train / f"{split}.sql3", {"A": 0, "B": 1},
+                lambda text: {"input_ids": list(text[:8])}, len, optional=split == "dev")
+        self.assertEqual(stage1_match(train, observed)["status"], "AMBIGUOUS")
+        content.rename(self.root / "original-producer.json")
+        self.assertEqual(stage1_match(train, observed)["status"], "MATCHED")
+        changed = {**observed, "train": {**observed["train"], "stored_sha256": "f" * 64}}
+        self.assertEqual(stage1_match(train, changed)["status"], "MISMATCH")
+        content = produced
         with closing(sqlite3.connect(train / "train.sql3")) as db:
             self.assertEqual({r[1] for r in db.execute("PRAGMA table_info(sampleSrc)")}, {"index", "OutLabel", "text"})
             self.assertEqual(db.execute("SELECT count(*) FROM sampleSrc").fetchone()[0],
@@ -139,6 +161,23 @@ class DocumentSplitExperimentTests(unittest.TestCase):
         wrong = self.prepare_evaluation(train, "different-test", changed=True)
         older = self.prepare_evaluation(train, "v1-evidence", captured=False)
         count_copy = (train, output / grouped["count_evidence"])
+        trained = self.root / "trainer-output"
+        trained.mkdir()
+        shutil.copyfile(primary[0] / "TopicAnalysis_LabelList.txt", trained / "TopicAnalysis_LabelList.txt")
+        receipt = build_training_receipt(labels=["A", "B"], train_rows=prepared["train"], dev_rows=prepared["dev"],
+            model_type="PytorchMMBERT", max_length=8, batch_size=2, epochs=1,
+            evaluation_strategy="steps" if prepared["dev"] else "no", save_only_model=True,
+            loaded_data={"splits": observed, "stage1": stage1_match(train, observed)})
+        copy_checkpoint = lambda: shutil.copytree(primary[0] / "checkpoint-1", trained / "checkpoint-1")
+        training_receipt = run_training_with_receipt(SimpleNamespace(train=copy_checkpoint,
+            state=SimpleNamespace(global_step=1)), logs, receipt, output_dir=trained)
+        linked_snapshot = create_training_catalog_snapshot([logs], index)
+        linked = create_app(linked_snapshot, evaluation_copy=primary, training_receipt_copy=training_receipt,
+            dataset_count_copy=count_copy, dataset_content_baseline=content).test_client()
+        linked_page = linked.get("/evaluation").get_data(as_text=True)
+        self.assertIn("載入前處理", linked_page)
+        self.assertIn("已核對同一產製批次", linked_page)
+        self.assertIn("Optimizer 實際曝光量未驗證", linked_page)
         client = create_app(snapshot, evaluation_copy=primary, comparison_copies=[exact, wrong, older],
                             dataset_count_copy=count_copy, dataset_content_baseline=content).test_client()
         page = client.get("/evaluation").get_data(as_text=True)

@@ -17,6 +17,7 @@ from BertScript.prediction_alignment import indexed_prediction_batch, restore_pr
 from BertScript.prediction_evidence import publish_prediction_evidence
 from BertScript.prediction_source import load_prediction_source
 from BertScript.prediction_model_identity import capture_model_manifest
+from BertScript.training_input_observation import DEV_LIMIT, observe_training_split, stage1_match
 from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 
 configure_pytorch_transformers_backend()
@@ -196,12 +197,21 @@ def trainModel():
     tokenized_dataset['train']=[]
     tokenized_dataset['validation']=[]
     
-    sql3File = os.path.join(datasetDir,"train.sql3")
-    tokenized_dataset['train'] = LoadSamples(sql3File,label2id)
-    sql3File = os.path.join(datasetDir,"dev.sql3")
-    #dev過程可能會逐步吃光GPU Mem，導致OOM，故先暫時最多只取10萬筆做為dev
-    tokenized_dataset['validation'] = LoadSamples(
-        sql3File,label2id,nSampleUPD=10*10000,allow_empty=True)
+    capture = getattr(args, "CaptureTrainingEvidence", False)
+    loaded_data = None
+    if capture:
+        observed = {}
+        for split, field in (("train", "train"), ("dev", "validation")):
+            optional = split == "dev"
+            tokenized_dataset[field], observed[split] = observe_training_split(
+                Path(datasetDir) / f"{split}.sql3", label2id, tokenize_text,
+                lambda text: len(tokenizer(text, truncation=False, verbose=False)["input_ids"]),
+                limit=DEV_LIMIT if optional else None, optional=optional)
+        loaded_data = {"splits": observed, "stage1": stage1_match(datasetDir, observed)}
+    else:
+        tokenized_dataset["train"] = LoadSamples(os.path.join(datasetDir, "train.sql3"), label2id)
+        tokenized_dataset["validation"] = LoadSamples(
+            os.path.join(datasetDir, "dev.sql3"), label2id, nSampleUPD=DEV_LIMIT, allow_empty=True)
     has_validation, evaluation_strategy = validation_runtime_config(
         tokenized_dataset['validation']
     )
@@ -278,12 +288,12 @@ def trainModel():
         )
     
     prepared = None
-    if getattr(args, "CaptureTrainingEvidence", False):
+    if capture:
         prepared = build_training_receipt(
             labels=label_names, train_rows=tokenized_dataset["train"],
             dev_rows=tokenized_dataset["validation"], model_type=args.ModelType,
             max_length=args.MaxSeqLength, batch_size=batch_size, epochs=num_train_epochs,
-            evaluation_strategy=evaluation_strategy, save_only_model=save_only_model)
+            evaluation_strategy=evaluation_strategy, save_only_model=save_only_model, loaded_data=loaded_data)
 
     trainer = Trainer(
         model,

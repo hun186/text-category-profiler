@@ -21,12 +21,13 @@ from BertScript.stage1_test_binding import binding_matches
 from BertScript.training_evaluation import evaluate_training_strata
 
 MAX_ROWS = 100_000
+MAX_REVIEW_ROWS = 10_000
 MAX_TEXT_BYTES = 256 * 1024
 MAX_LABEL_SQL_BYTES = 4096
 
 
 def evaluate_content_matched_copy(directory, evidence_path, *, split="test", include_input_hashes=False,
-                                 stage1_support=None, autobiographical=False):
+                                 stage1_support=None, autobiographical=False, collect_review=False):
     """Return descriptive metrics only after complete input and TSV checks.
 
     Explicitly selected authorized, independent quiescent copies required.
@@ -36,7 +37,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     Exact UTF-8 hashes compare pre-tokenization texts, not token IDs.
     Repeated text with conflicting supplied truth fails closed.
     """
-    if split not in ("train", "dev", "test") or type(include_input_hashes) is not bool:
+    if (split not in ("train", "dev", "test") or type(include_input_hashes) is not bool
+            or type(collect_review) is not bool):
         raise ValueError("invalid evaluation split or hash option")
     if type(autobiographical) is not bool or (autobiographical and (split != "test" or stage1_support is not None)):
         raise ValueError("autobiographical mode requires a standalone Test cohort")
@@ -47,6 +49,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     label_path = root / "TopicAnalysis_LabelList.txt"
     pairs = []
     seen_truth = {}
+    review = []
+    cut_counts = Counter()
     unlabeled_predictions = Counter()
     binding_hash = hashlib.sha256()
     population_hash = hashlib.sha256()
@@ -74,6 +78,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
             total = db.execute("SELECT COUNT(*) FROM sampleSrc").fetchone()[0]
             if total > MAX_ROWS:
                 raise ValueError("content-matched evaluation row limit exceeded")
+            if collect_review and total > MAX_REVIEW_ROWS:
+                raise ValueError("interactive review row limit exceeded")
             truth_check = "typeof(OutLabel) NOT IN ('text', 'null')" if autobiographical else "typeof(OutLabel) != 'text'"
             invalid = db.execute(
                 f"""SELECT 1 FROM sampleSrc
@@ -111,13 +117,23 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
                 pairs.append((truth, row["prediction"]))
                 if truth is None:
                     unlabeled_predictions[row["prediction"]] += 1
+                outcome = ("unlabeled" if truth is None else "out_of_space" if truth not in space
+                           else "correct" if truth == row["prediction"] else "incorrect")
+                lengths = row.get("tokens")
+                if lengths is not None and lengths["after"] < lengths["before"]:
+                    cut_counts[outcome] += 1
+                if collect_review:
+                    review.append({"position": row["position"], "sqlite_rowid": rowid, "truth": truth,
+                                   "prediction": row["prediction"], "outcome": outcome,
+                                   "input_sha256": digest, "tokens": lengths,
+                                   "scores": row["scores"]["candidates"]})
                 population_hash.update((_digest_json([rowid, digest, truth]) + "\n").encode("ascii"))
                 binding_hash.update((_digest_json([rowid, digest, truth, row["prediction"]])
                                      + "\n").encode("ascii"))
 
             result = _inspect_copy(evidence_path, root / "test_results.tsv",
                                    offset=0, limit=1, visit=visit)
-            if result["schema_version"] == 4 and result["header"]["source_split"] != split:
+            if result["schema_version"] >= 4 and result["header"]["source_split"] != split:
                 raise ValueError("captured source split mismatch")
             if result["schema_version"] >= 3 and (
                     result["header"]["model_manifest"]["ordered_labels_sha256"] != _digest_json(labels)):
@@ -127,8 +143,8 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         if before_db != _copy_state(database) or before_labels != _regular_copy_state(label_path):
             raise ValueError("offline database or LabelList changed during evaluation")
         if autobiographical:
-            if result["schema_version"] != 4 or len(seen_truth) != total:
-                raise ValueError("autobiographical evaluation requires v4 evidence and distinct document text")
+            if result["schema_version"] < 4 or len(seen_truth) != total:
+                raise ValueError("autobiographical evaluation requires split evidence and distinct document text")
             cohort_sha256 = verify_cohort(root, labels, total, sum(unlabeled_predictions.values()),
                                           result["header"]["source_dataset_sha256"])
             if _regular_copy_state(cohort_path) != before_cohort:
@@ -138,7 +154,7 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
     match_fields = {"run_id": result["run_id"], "copy_binding_sha256": binding_hash.hexdigest(),
                     "rows_sha256": result["rows_sha256"],
                     "observed_model_manifest": result["header"].get("model_manifest")}
-    matched_stage1 = (stage1_hash is not None and result["schema_version"] == 4
+    matched_stage1 = (stage1_hash is not None and result["schema_version"] >= 4
                       and stage1_hash.finish()["sha256"] == stage1_support["test_sha256"]
                       and binding_matches(root, stage1_support, match_fields))
     support = ({label: stage1_support["training_counts"].get(label, {"documents": 0, "fragments": 0})
@@ -166,7 +182,7 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         "header_digest_bound": result["header_digest_bound"],
         "captured_source_rows_match": result["schema_version"] >= 2,
         "captured_model_label_order_matches": result["schema_version"] >= 3,
-        "captured_source_split_matches": result["schema_version"] == 4,
+        "captured_source_split_matches": result["schema_version"] >= 4,
         "observed_max_length": result["header"]["max_length"],
         "split_provenance_verified": False,
         "snapshot_id": None,
@@ -180,4 +196,10 @@ def evaluate_content_matched_copy(directory, evidence_path, *, split="test", inc
         output["autobiographical_cohort_sha256"] = cohort_sha256
         output["unlabeled_predictions"] = [{"label": label, "count": count}
                                           for label, count in sorted(unlabeled_predictions.items())]
+        output["token_observation"] = ({"total_truncated": sum(cut_counts.values()),
+                                        "by_outcome": dict(cut_counts)}
+                                       if result["schema_version"] == 5 else None)
+    if collect_review:
+        output["review_rows"] = review
+        output["review_source_state"] = before_db
     return output

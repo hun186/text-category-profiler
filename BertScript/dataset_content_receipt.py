@@ -90,11 +90,11 @@ def _capture(directory, count_evidence_path, scope):
                   "independent_test_verified": False})
 
 
-def read_content_baseline(path):
+def read_content_baseline(path, *, state=_regular_copy_state):
     """Verify canonical, bounded bytes and exact baseline schema, not authenticity."""
     path = Path(path)
     try:
-        before = _regular_copy_state(path)
+        before = state(path)
         with path.open("rb") as stream:
             raw = stream.read(MAX_RECEIPT_BYTES + 1)
         if len(raw) > MAX_RECEIPT_BYTES:
@@ -102,7 +102,7 @@ def read_content_baseline(path):
         record = json.loads(raw)
         if not isinstance(record, dict) or _canonical(record) + b"\n" != raw:
             raise ValueError("noncanonical baseline")
-        if _regular_copy_state(path) != before:
+        if state(path) != before:
             raise ValueError("baseline changed")
         digest = record.pop("content_receipt_sha256", None)
         if digest != hashlib.sha256(_canonical(record)).hexdigest():

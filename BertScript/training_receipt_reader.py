@@ -12,6 +12,7 @@ import re
 
 from BertScript.evaluation_legacy_results import _regular_copy_state
 from BertScript.evaluation_snapshot import MODEL_TYPES, _label, _digest_json
+from BertScript.training_input_observation import validate_loaded_data
 from BertScript.training_checkpoint_observation import validate_checkpoint_observation
 from scripts.bl001_stage_sqlite_audit import _has_workpool_ancestor
 
@@ -91,10 +92,12 @@ def read_training_receipt_copy(path):
         state = record.get("status")
         expected = _FIELDS | ({"exception_type"} if state == "TRAIN_CALL_RAISED" else set())
         version = record.get("schema_version")
-        if type(version) is not int or version not in (1, 2):
+        if type(version) is not int or version not in (1, 2, 3):
             raise ValueError("unsupported training receipt version")
-        if version == 2:
+        if version >= 2:
             expected = expected | {"checkpoint_observation"}
+        if version == 3:
+            expected = expected | {"loaded_data"}
         if (set(record) != expected or state not in _STATES
                 or record["run_id"] != match.group(1)
                 or record["scope"] != "PREPARED_TRAINER_INPUTS"
@@ -118,6 +121,8 @@ def read_training_receipt_copy(path):
                 or not train_total or dev_total > config["dev_row_limit"]
                 or bool(dev_total) != (config["evaluation_strategy"] == "steps")):
             raise ValueError("inconsistent prepared splits")
+        if version == 3:
+            validate_loaded_data(record["loaded_data"], splits, config["dev_row_limit"])
         _utc(record["started_at"])
         elapsed, step, finished = (record[key] for key in
                                    ("elapsed_seconds", "reported_global_step", "finished_at"))
@@ -133,7 +138,7 @@ def read_training_receipt_copy(path):
                     raise ValueError("invalid exception receipt")
             elif step is not None and not _nonnegative(step):
                 raise ValueError("invalid reported global step")
-        if version == 2:
+        if version >= 2:
             validate_checkpoint_observation(record["checkpoint_observation"], record)
     except (OSError, UnicodeError, RecursionError, OverflowError, TypeError, KeyError) as exc:
         raise ValueError("offline training receipt unreadable") from exc

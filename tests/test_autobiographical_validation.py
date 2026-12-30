@@ -8,9 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 from BertScript.autobiographical_validation import COHORT_FILE, prepare_copy
+from BertScript.bl003_autobiographical_acceptance import main as acceptance_main
 from BertScript.evaluation_content_matched import evaluate_content_matched_copy
+from BertScript.prediction_evidence_reader import inspect_prediction_evidence_copy
 from BertScript.split_prediction import main as prediction_main, predict_split_copy
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app, main as dashboard_main
@@ -115,6 +119,80 @@ class AutobiographicalValidationTests(unittest.TestCase):
         self.assertEqual(result["report"]["evaluated_rows"], 0)
         self.assertIsNone(result["report"]["accuracy"])
         self.assertIsNone(result["report"]["macro"]["f1"]["value"])
+
+    def test_token_observation_and_private_review_http(self):
+        self.write_manifest([("A", "<script>" + " 長篇" * 160), ("B", "短文章"), (None, "未標註文章")])
+        output, second = self.root / "cohort", self.root / "comparison"
+        prepare_copy(self.manifest, self.labels, output)
+        shutil.copytree(output, second)
+
+        class Pipeline:
+            def tokenizer(self, text, truncation, max_length, **options):
+                ids = list(range(len(text) + 2))
+                return {"input_ids": ids[:max_length] if truncation else ids}
+
+            def preprocess(self, text, **kwargs):
+                return {"input_ids": [self.tokenizer(text, **kwargs)["input_ids"]]}
+
+            def __call__(self, texts, *, num_workers, top_k):
+                self.prepared = [self.preprocess(text, truncation=True, max_length=128) for text in texts]
+                return [[{"label": "A", "score": .8}, {"label": "B", "score": .2}] for _ in texts]
+
+        pipeline = Pipeline()
+        evidence = self.predict(output, factory=lambda *_: pipeline)
+        comparison = self.predict(second, label="B")
+        bound = inspect_prediction_evidence_copy(evidence, output / "test_results.tsv")
+        self.assertEqual(bound["schema_version"], 5)
+        self.assertEqual(len(pipeline.prepared[0]["input_ids"][0]), 128)
+        self.assertIs(pipeline.preprocess.__func__, Pipeline.preprocess)
+        self.assertNotIn(b"<script>", evidence.read_bytes())
+        result = evaluate_content_matched_copy(output, evidence, autobiographical=True, collect_review=True)
+        self.assertEqual(result["token_observation"], {"total_truncated": 1, "by_outcome": {"correct": 1}})
+        self.assertEqual([row["outcome"] for row in result["review_rows"]], ["correct", "incorrect", "unlabeled"])
+
+        logs, index = self.root / "logs", self.root / "index"
+        logs.mkdir()
+        index.mkdir()
+        options = dict(evaluation_copy=(output, evidence), comparison_copies=[(second, comparison)],
+                       autobiographical=True)
+        snapshot = create_training_catalog_snapshot([logs], index)
+        detail = f"/evaluation/review/{bound['run_id']}/0"
+        self.assertEqual(create_app(snapshot, **options).test_client().get(detail).status_code, 404)
+        private = create_app(snapshot, review_predictions=True, **options).test_client()
+        self.assertNotIn("&lt;script&gt;", private.get(detail).get_data(as_text=True))
+        self.assertIn("同一輸入的其他預測", private.get(detail).get_data(as_text=True))
+        self.assertIn("符合 1 筆", private.get("/evaluation/review?mode=fp&predicted=A").get_data(as_text=True))
+        self.assertIn("符合 1 筆", private.get("/evaluation/review?mode=unlabeled&position=3").get_data(as_text=True))
+        self.assertIn("符合 2 筆", private.get("/evaluation/review?mode=all&stratum=unknown&order=tokens").get_data(as_text=True))
+        self.assertEqual(private.get("/evaluation/review?path=outside").status_code, 400)
+        enabled = create_app(snapshot, review_text=True, **options).test_client()
+        detail_html = enabled.get(detail).get_data(as_text=True)
+        self.assertIn("&lt;script&gt;", detail_html)
+        self.assertNotIn("<script>", detail_html)
+        self.assertNotIn("&lt;script&gt;", enabled.get("/evaluation/review?mode=all").get_data(as_text=True))
+        with closing(sqlite3.connect(output / "test.sql3")) as db, db:
+            db.execute("UPDATE sampleSrc SET text='modified' WHERE rowid=1")
+        self.assertEqual(enabled.get(detail).status_code, 409)
+
+    def test_acceptance_cli_uses_identical_private_copies(self):
+        output = self.root / "packet"
+        args = ["--manifest", str(self.manifest), "--labels", str(self.labels), "--output", str(output),
+                "--model", "PytorchMMBERT", str(self.checkpoint), "128",
+                "--model", "PytorchMMBERT", str(self.checkpoint), "256", "--no-serve"]
+        with patch("BertScript.bl003_autobiographical_acceptance.predict_split_copy",
+                   side_effect=lambda directory, **_: self.predict(directory)):
+            with redirect_stdout(StringIO()) as stdout:
+                self.assertEqual(acceptance_main(args), 0)
+        command = json.loads(stdout.getvalue())
+        self.assertIn("--compare-copy", command)
+        self.assertIn("--review-predictions", command)
+        self.assertNotIn("--review-text", command)
+        first, second = output / "model-1", output / "model-2"
+        self.assertEqual((first / "test.sql3").read_bytes(), (second / "test.sql3").read_bytes())
+        with patch("BertScript.training_dashboard.create_app", wraps=create_app) as app:
+            with patch("flask.Flask.run"):
+                dashboard_main(command[3:])
+            self.assertTrue(app.call_args.kwargs["review_predictions"])
 
     def test_prediction_and_dashboard_cli_pass_explicit_modes(self):
         with patch("BertScript.split_prediction.predict_split_copy", return_value=Path("evidence.jsonl")) as predict:

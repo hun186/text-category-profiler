@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from BertScript.evaluation_legacy_results import _regular_copy_state
-from BertScript.prediction_evidence import MAX_TOP_K, _line
+from BertScript.prediction_evidence import validate_token_lengths, MAX_TOP_K, _line
 from BertScript.prediction_source import source_line
 from BertScript.prediction_model_identity import validate_model_manifest
 
@@ -59,12 +59,12 @@ def _label(value):
 
 def _header(value, run_id):
     version = value.get("schema_version")
-    if type(version) is not int or version not in (1, 2, 3, 4):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise ValueError("unsupported evidence version")
     expected = _HEADER if version == 1 else _HEADER | {"source_dataset_sha256", "source_scope"}
     if version >= 3:
         expected = expected | {"model_manifest"}
-    if version == 4:
+    if version >= 4:
         expected = expected | {"source_split"}
     if (set(value) != expected or value["type"] != "header"
             or value["run_id"] != run_id
@@ -81,16 +81,22 @@ def _header(value, run_id):
         raise ValueError("invalid source header")
     if version >= 3:
         validate_model_manifest(value["model_manifest"])
-    if version == 4 and value["source_split"] not in ("train", "dev", "test"):
+    if version >= 4 and value["source_split"] not in ("train", "dev", "test"):
         raise ValueError("invalid source split")
+    if version == 5 and value["source_split"] != "test":
+        raise ValueError("token observations require Test")
 
 
-def _validate_row(value, position, ranked, version=1):
+def _validate_row(value, position, ranked, version=1, max_length=None):
     expected = _ROW if version == 1 else _ROW | {"sqlite_rowid", "stored_truth"}
+    if version == 5:
+        expected = expected | {"tokens"}
     if (set(value) != expected or value["type"] != "prediction"
             or type(value["position"]) is not int or value["position"] != position
             or not _hash(value["input_sha256"])):
         raise ValueError("invalid evidence row identity")
+    if version == 5:
+        validate_token_lengths(value["tokens"], max_length)
     prediction = _label(value["prediction"])
     scores = value["scores"]
     count = value["returned_candidate_count"]
@@ -162,7 +168,8 @@ def _inspect_copy(evidence_path, result_path, *, offset, limit, visit=None):
                     break
                 if count >= MAX_ROWS:
                     raise ValueError("evidence row limit exceeded")
-                prediction = _validate_row(value, count, header["ranked_pipeline_output"], version)
+                prediction = _validate_row(value, count, header["ranked_pipeline_output"], version,
+                                           header["max_length"])
                 if version >= 2:
                     rowid = value["sqlite_rowid"]
                     if type(rowid) is not int or (prior_rowid is not None and rowid <= prior_rowid):

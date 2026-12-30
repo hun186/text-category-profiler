@@ -1,9 +1,10 @@
 """Associate explicitly selected offline receipt with observed model evidence."""
 from BertScript.training_receipt_reader import read_training_receipt_copy
 from BertScript.training_stored_support import group_support
+from BertScript.dataset_content_receipt import PRODUCER_SCOPE
 
 
-def prepared_support(receipt_path, catalog, evidence):
+def prepared_support(receipt_path, catalog, evidence, *, content=None):
     """Require a complete, internally valid receipt present in the catalog.
 
     Matching observed files and receipt digest do not prove training lineage,
@@ -24,6 +25,19 @@ def prepared_support(receipt_path, catalog, evidence):
         raise ValueError("prepared receipt LabelList order mismatch")
     counts = {item["label"]: item["prepared_rows"] for item in train["per_label"]}
     per_label, strata = group_support(report, counts)
+    loaded = receipt.get("loaded_data")
+    stage1 = loaded["stage1"] if loaded else {}
+    matched_stage1 = bool(content and content["baseline_scope"] == PRODUCER_SCOPE
+                          and stage1.get("status") == "MATCHED"
+                          and stage1["content_receipt_sha256"] == content["content_receipt_sha256"]
+                          and stage1["count_receipt_sha256"] == content["count_receipt_sha256"]
+                          and all(row["content_status"] in ("ORDERED_CONTENT_MATCH", "BOTH_ZERO_EXPECTED_ABSENT")
+                                  for row in content["splits"]))
+    if matched_stage1:
+        matched_stage1 = all(
+            (row["declared_rows"], row["sha256"]) ==
+            (loaded["splits"][row["split"]]["stored_rows"], loaded["splits"][row["split"]]["stored_sha256"])
+            for row in content["splits"] if row["split"] in ("train", "dev"))
     return {
         "basis": "RECEIPT_PREPARED_TRAINER_INPUTS",
         "run_id": receipt["run_id"], "receipt_sha256": receipt["receipt_sha256"],
@@ -32,6 +46,7 @@ def prepared_support(receipt_path, catalog, evidence):
         "dev_per_label": {item["label"]: item["prepared_rows"] for item in dev["per_label"]},
         "strata": strata, "train_max_length": receipt["configuration"]["max_length"],
         "prediction_max_length": evidence["observed_max_length"],
+        "loaded_data": loaded, "matched_stage1": matched_stage1,
         "original_documents": None, "actual_training_rows": None,
         "training_lineage_verified": False, "optimizer_exposure_verified": False,
     }
