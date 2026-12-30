@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import pandas as pd
@@ -18,6 +19,7 @@ from BertScript.stage1_output_capture import capture_generated_output
 from BertScript.training_catalog_snapshot import create_training_catalog_snapshot
 from BertScript.training_dashboard import create_app
 from BertScript.training_input_observation import observe_training_split, stage1_match
+from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, document_content_key
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.document_split import split_document_groups
@@ -136,9 +138,9 @@ class DocumentSplitExperimentTests(unittest.TestCase):
         train = output / "grouped"
         produced = capture_generated_output(train, output / grouped["count_evidence"])
         self.assertEqual(read_content_baseline(produced), read_content_baseline(content))
-        observed = {}
+        observed, prepared = {}, {}
         for split in ("train", "dev"):
-            _, observed[split] = observe_training_split(train / f"{split}.sql3", {"A": 0, "B": 1},
+            prepared[split], observed[split] = observe_training_split(train / f"{split}.sql3", {"A": 0, "B": 1},
                 lambda text: {"input_ids": list(text[:8])}, len, optional=split == "dev")
         self.assertEqual(stage1_match(train, observed)["status"], "AMBIGUOUS")
         content.rename(self.root / "original-producer.json")
@@ -159,6 +161,23 @@ class DocumentSplitExperimentTests(unittest.TestCase):
         wrong = self.prepare_evaluation(train, "different-test", changed=True)
         older = self.prepare_evaluation(train, "v1-evidence", captured=False)
         count_copy = (train, output / grouped["count_evidence"])
+        trained = self.root / "trainer-output"
+        trained.mkdir()
+        shutil.copyfile(primary[0] / "TopicAnalysis_LabelList.txt", trained / "TopicAnalysis_LabelList.txt")
+        receipt = build_training_receipt(labels=["A", "B"], train_rows=prepared["train"], dev_rows=prepared["dev"],
+            model_type="PytorchMMBERT", max_length=8, batch_size=2, epochs=1,
+            evaluation_strategy="steps" if prepared["dev"] else "no", save_only_model=True,
+            loaded_data={"splits": observed, "stage1": stage1_match(train, observed)})
+        copy_checkpoint = lambda: shutil.copytree(primary[0] / "checkpoint-1", trained / "checkpoint-1")
+        training_receipt = run_training_with_receipt(SimpleNamespace(train=copy_checkpoint,
+            state=SimpleNamespace(global_step=1)), logs, receipt, output_dir=trained)
+        linked_snapshot = create_training_catalog_snapshot([logs], index)
+        linked = create_app(linked_snapshot, evaluation_copy=primary, training_receipt_copy=training_receipt,
+            dataset_count_copy=count_copy, dataset_content_baseline=content).test_client()
+        linked_page = linked.get("/evaluation").get_data(as_text=True)
+        self.assertIn("載入前處理", linked_page)
+        self.assertIn("已核對同一產製批次", linked_page)
+        self.assertIn("Optimizer 實際曝光量未驗證", linked_page)
         client = create_app(snapshot, evaluation_copy=primary, comparison_copies=[exact, wrong, older],
                             dataset_count_copy=count_copy, dataset_content_baseline=content).test_client()
         page = client.get("/evaluation").get_data(as_text=True)
