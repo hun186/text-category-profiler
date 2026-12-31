@@ -87,6 +87,40 @@ class RuntimeDependencyContractTests(unittest.TestCase):
         }
         self.assertIn("pytz", declarations)
 
+    def test_fresh_root_declares_direct_runtime_dependencies(self):
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        names = {
+            re.split(r"[<>=!~\[;@\s]", line.split("#", 1)[0].strip(), 1)[0]
+            .lower().replace("_", "-")
+            for line in requirements.splitlines()
+            if line.split("#", 1)[0].strip()
+        }
+        self.assertTrue({"python-slugify", "humanize", "scipy",
+                         "python-dateutil", "tulip-python", "colorlover"} <= names)
+        self.assertNotIn("slugify", names)
+        path = ROOT / "text_category_profiler/pipeline/DataConverter_utils.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        self.assertTrue(any(
+            isinstance(node, ast.ImportFrom) and node.module == "slugify"
+            and any(alias.name == "slugify" and alias.asname is None
+                    for alias in node.names)
+            for node in tree.body
+        ))
+
+    def test_stage4_tulip_linux_x86_64_compatibility_pin(self):
+        # Same-runner native SIGILL reproduction and full Layer A:
+        # https://github.com/hun186/text-category-profiler/actions/runs/47789742695
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        declarations = [
+            line.split("#", 1)[0].strip().replace(" ", "").lower()
+            for line in requirements.splitlines()
+            if line.split("#", 1)[0].strip().lower().startswith("tulip-python")
+        ]
+        self.assertCountEqual(declarations, [
+            'tulip-python==6.0.0;sys_platform=="linux"andplatform_machine=="x86_64"',
+            'tulip-python;sys_platform!="linux"orplatform_machine!="x86_64"',
+        ])
+
     def test_stage4_pins_dash3_compatible_visdcc(self):
         # visdcc 0.0.50 imports a Dash 3-removed component loader.
         requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")

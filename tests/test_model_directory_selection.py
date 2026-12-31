@@ -1,4 +1,6 @@
 import argparse
+import ast
+import os
 from pathlib import Path
 import tempfile
 import types
@@ -42,6 +44,71 @@ class ModelDirectorySelectionTests(unittest.TestCase):
             if model_file is not None:
                 (checkpoint_dir / model_file).write_bytes(b"weights")
         return output
+
+    def prediction_entry(self, model):
+        """Execute the real prediction function up to its model-loading boundary.
+
+        Stub the ML and sample providers only; checkpoint inspection and private
+        filesystem fixtures are real. Never import torch or a production model.
+        """
+        path = Path(__file__).resolve().parents[1] / "BertScript/TextClassification_transformers.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        function = next(node for node in tree.body
+                        if isinstance(node, ast.FunctionDef) and node.name == "PredictSamples")
+        stop = RuntimeError("stop at classifierJob construction")
+        job = mock.Mock(side_effect=stop)
+        namespace = {
+            "outputDir": str(model), "datasetDir": str(model),
+            "os": os,
+            "inspect_pytorch_output_candidate": self.module.inspect_pytorch_output_candidate,
+            "torch": types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: True)),
+            "report_classifier_device": mock.Mock(),
+            "LoadSamples": mock.Mock(return_value=["private test text"]),
+            "SplitList": lambda samples, nChunks: [samples],
+            "classifierJob": job,
+            "args": types.SimpleNamespace(MaxSeqLength=256),
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"),
+             namespace)
+        return namespace["PredictSamples"], job, stop, namespace["LoadSamples"]
+
+    def test_prediction_uses_same_numeric_checkpoint_as_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = self.candidate(Path(directory), "20261117180000")
+            for step in (900, 1000):
+                checkpoint = model / f"checkpoint-{step}"
+                checkpoint.mkdir()
+                (checkpoint / "model.safetensors").write_bytes(b"fixture")
+            predict, job, stop, _ = self.prediction_entry(model)
+            with self.assertRaises(RuntimeError) as error:
+                predict()
+            self.assertIs(error.exception, stop)
+            self.assertEqual(job.call_args.kwargs["finetuned_checkpoint"],
+                             str(model / "checkpoint-1000"))
+
+    def test_prediction_uses_preflight_fallback_for_incomplete_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = self.candidate(Path(directory), "20261117180000",
+                                   "checkpoint-900", "pytorch_model.bin")
+            newer = model / "checkpoint-1000"
+            newer.mkdir()
+            (newer / "model.safetensors").touch()
+            (model / "checkpoint-9999").write_bytes(b"not a directory")
+            predict, job, stop, _ = self.prediction_entry(model)
+            with self.assertRaises(RuntimeError) as error:
+                predict()
+            self.assertIs(error.exception, stop)
+            self.assertEqual(job.call_args.kwargs["finetuned_checkpoint"],
+                             str(model / "checkpoint-900"))
+
+    def test_prediction_rejects_missing_supported_weights_before_loading_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = self.candidate(Path(directory), "20261117180000", "checkpoint-1")
+            predict, job, _, samples = self.prediction_entry(model)
+            with self.assertRaisesRegex(ValueError, "No usable PyTorch checkpoint"):
+                predict()
+            samples.assert_not_called()
+            job.assert_not_called()
 
     def test_numeric_training_step_order_precedes_lexical_checkpoint_names(self):
         with tempfile.TemporaryDirectory() as directory:

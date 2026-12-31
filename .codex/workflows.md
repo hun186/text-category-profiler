@@ -25,7 +25,7 @@
 
 | 用途 | 命令 | 工作目錄 | 狀態／最後查證 |
 | --- | --- | --- | --- |
-| 安裝／同步依賴 | `python -m pip install -r requirements.txt` | repository root | Command documented；未在容器執行，因會下載/安裝大量 ML dependencies |
+| 安裝／同步依賴 | `python -m pip install -r requirements.txt` | repository root | 2026-12-08 Hosted Linux CPU Python 3.11 run `47864656796`：先安裝 host-appropriate CPU torch，再依根 requirements 安裝，不額外固定 pandas；2/2 pip check、Layer A 及 full discovery PASS。非 Windows／GPU 安裝驗收 |
 | 啟動主流程 | `python TCFMain.py --WeiTechworkIDPath <path> --WeiTechWorkPoolPATH <path> -p 8099999 -TRVHost False -task SDSMS_Prediction` | repository root | Command shape verified from `TCFMain.py` comments；會讀寫資料，初始化未執行 |
 | 生產資源診斷 | `python TCFMain.py --doctor` | repository root | Activation-free、read-only preflight；無 FAIL 時 exit 0，缺少本機模型／FixedTest／TopicTree／PyTorch 時會指出 failure boundary 並 non-zero |
 | CUDA 必要診斷 | `python TCFMain.py --doctor --require-cuda` | repository root | 與一般 Doctor 相同，但 CUDA unavailable 為 FAIL；availability 不等於 classifier GPU execution evidence |
@@ -81,7 +81,7 @@
 | Format | 待確認，禁止執行 | repository root | Unverified |
 | Lint | 待確認，禁止執行 | repository root | Unverified |
 | Type check | 待確認，禁止執行 | repository root | Unverified |
-| Lightweight discovery | `python -m unittest discover -s tests` | repository root | Canonical discovery entry；Layer A／B modules 未 opt in 時明確 SKIP。PR #145 Hosted Python 3.11 全新 targeted test dependencies 下已實跑 912 tests、OK（2 opt-in SKIP），證據 GitHub Actions run `41024022467`；`GPUtil`、`pymongo`、`elasticsearch`、`pytz` 均明確安裝，但未驗收完整 root requirements 安裝或真實模型／H100／WorkPool |
+| Lightweight discovery | `python -m unittest discover -s tests` | repository root | Canonical discovery entry；Layer A／B modules 未 opt in 時明確 SKIP。PR #145 Hosted Python 3.11 全新 targeted test dependencies 下已實跑 912 tests、OK（2 opt-in SKIP），證據 GitHub Actions run `41024022467`；`GPUtil`、`pymongo`、`elasticsearch`、`pytz` 均明確安裝，；後續 full root manifest Linux CPU run `47864656796` 每組 2173 tests（2150 PASS、23 SKIP、0 FAIL），仍不代表真實模型／H100／Windows／WorkPool 驗收 |
 | 完整 test suite | 待確認，禁止執行 | repository root | Unverified：未找到 CI 或 canonical test command |
 
 ## 驗證矩陣
@@ -243,3 +243,101 @@ python -c "import dash; print(dash.__version__)"
 - 先跑最相關檢查，再依風險擴大；不為小改動無條件重裝全部依賴。
 - 不把資料庫、雲端、寄信、發布、刪除或 migration 當成無副作用測試。
 - 所有未執行或失敗的檢查都在最終回報中明確區分。
+
+### BL-003 single-label metrics focused test
+
+From repository root: `python -m unittest -v tests.test_training_evaluation`. Pure in-memory, dependency-light fixtures cover confusion counts, aggregate denominators, excluded rows, no support, malformed inputs and JSON serialization. Existing full discovery includes the module. Does not execute a model, train, read production datasets, verify splits or certify BL-003 UI.
+
+- BL-003 document support strata: same `python -m unittest -v tests.test_training_evaluation` covers default/configurable boundaries, unknown vs zero, separate training counts, globally consistent confusion aggregates, unsupported groups and input validation. No real training counts or data provenance verified.
+
+- BL-003 snapshot identity: `python -m unittest -v tests.test_evaluation_snapshot` from root. In-memory fixtures only; deterministic ordering, separate dataset/model/snapshot IDs, raw vs ordered LabelList identity, malformed/duplicate inputs and row-limit rejection. Does not verify real checkpoint, tokenizer, taxonomy, input text, source independence or run execution.
+
+- BL-003 cross-split diagnostics: same `python -m unittest -v tests.test_evaluation_snapshot` additionally covers regenerated digest with forged metrics, three independent intersection dimensions, distinct counts, no-overlap not independence, missing/empty/document gaps, incompatible model/unit/training metadata and duplicate splits.
+
+- BL-003 row drill-down: `python -m unittest -v tests.test_evaluation_drilldown` from root, all per-label metric counts, each confusion cell, stratum support, cross-stratum FP, excluded rows, stable pagination/null order, literal search, snapshot identity and malformed/tampered inputs. Metadata only; no real text or scores.
+
+- BL-003 sample detail: `python -m unittest -v tests.test_evaluation_sample_detail` from root. Six synthetic cases verify UTF-8 evidence, missing data, cross-snapshot mismatch, invalid top-k, nonfinite scores, limits, and independent detail identity. No actual model output or original-text acquisition.
+
+- BL-003 legacy dataset copy inventory: `python -m unittest -v tests.test_evaluation_dataset_inventory` from root. Actual private temporary SQLite files, exact stored row counts, binary case distinction, fixed split/empty data, invalid schema/labels, sidecars, WorkPool, hardlinks, label bound and changed-copy guard; no production file access or real model.
+
+- BL-003 legacy result diagnostic: `python -m unittest -v tests.test_evaluation_legacy_results` from root. Private actual SQLite and label files, conditional metrics, explicit acknowledgement, equal-count reorder counterexample, mismatch/invalid lines, label-list/sidecar/row-limit checks, rowid shadow and empty data. No real model or production data.
+
+- BL-003 production batch alignment: `python -m unittest -v tests.test_prediction_alignment` from root. Pure envelope tests plus AST execution of actual production classifierJob/PredictSamples with fake pipeline and deliberately reversed scheduler, real private output files, both normal and HTC modes, missing batch preserves previous result; no real GPU/model or production access.
+
+- BL-003 prediction evidence: `python -m unittest -v tests.test_prediction_evidence tests.test_prediction_alignment tests.test_tcf_cli_contract` from root. Private fixtures, exact TSV/row digest, no raw text, actual returned scores, mismatch/failure cleanup, CLI action table and root-to-stage shell/literal argv parser round trips, PyTorch renderer round trip, default off and opt-in actual classifier entrypoint with fake pipeline/reordered scheduler. Real model, formal files, Windows and consumer verification remain pending.
+
+- BL-003 prediction evidence reader: `python -m unittest -v tests.test_prediction_evidence_reader` from root; actual writer round trips on private files, ranked/empty results, pagination, truncation, altered records beyond page, rehashed invalid rows, TSV order/newline/count changes, header/name/limits and observed file changes. No real-model or production data verification.
+
+- BL-003 content-matched diagnostics: `python -m unittest -v tests.test_evaluation_content_matched tests.test_prediction_evidence_reader` from root; private real SQLite and actual writer/reader, Unicode text hash, duplicate same truth, wrong order, conflicting truth, changed truth remains unverified, row count/LabelList mismatch, corrupt footer, bounds/sidecars. No real model or production data.
+
+- BL-003 source-captured evidence: `python -m unittest -v tests.test_prediction_source tests.test_prediction_alignment tests.test_prediction_evidence_reader tests.test_evaluation_content_matched` from root. Actual private SQLite load and writer/reader/evaluation v2, Unicode, header/source tamper, truth edits, invalid source, covering-index scan order, missing/shadowed rowid, actual entrypoint fake pipeline. Real models, Windows/H100 and large data remain unverified.
+
+- BL-003 model manifest: `python -m unittest -v tests.test_prediction_model_identity tests.test_prediction_alignment tests.test_prediction_source tests.test_prediction_evidence_reader tests.test_evaluation_content_matched` from root. Private synthetic file bytes, config/label order, unsharded scope, observed mutation, v3 writer/reader/evaluation, tamper, actual intercepted classifier entrypoint. No real checkpoint weights/model execution or Windows/H100 acceptance.
+
+- BL-003 training receipt: `python -m unittest -v tests.test_training_receipt tests.test_tcf_cli_contract tests.test_transformer_dataset_loading` from root. Private files and intercepted production trainModel, prepared counts/zero/empty dev, normal return, exception redaction, terminal publication failure, default-off and CLI roundtrip. No real training/model/production writes or Windows/H100 validation.
+
+- BL-003 receipt reader/catalog: `python -m unittest -v tests.test_training_receipt_reader tests.test_training_receipt` from root. Real private writer files across two directories, successful/exception/indeterminate calls, corrupted entries, rehashed invalid claims/counts/order/times, duplicate/limits, streaming enumeration stops at first excess and closes iterator, exact cumulative boundary across directories, WorkPool/nonrecursive scope and read-only checks. No actual model or production workspace access.
+
+- BL-003 checkpoint observation/association: `python -m unittest -v tests.test_training_checkpoint_observation tests.test_training_receipt tests.test_training_receipt_reader` from root. Private synthetic checkpoints, new vs preexisting, missing step, failed capture, bounded baseline, raised call, tampered receipt, exact/mismatched/legacy manifest association and intercepted trainModel integration. No real weights, Windows/H100 or production workspace validation.
+
+- BL-003 persistent summary index: `python -m unittest -v tests.test_training_catalog_snapshot tests.test_training_receipt_reader` from root. Two private writer batches, source removal/reopen and filters/pages/ID lookup, invalid summary, refresh preservation, tamper/rehashed invalid claims, isolated results, duplicate/failure cleanup, WorkPool and size guards. No real model or production writes.
+
+- BL-003 local dashboard: from root `python -m BertScript.training_dashboard build --source <offline logs> --destination <existing offline index dir>`; then `python -m BertScript.training_dashboard serve --snapshot <printed snapshot path> --port 8060` and open http://127.0.0.1:8060 locally. `python -m unittest -v tests.test_training_dashboard tests.test_training_catalog_snapshot` uses actual Flask test client and private writer files, two batches, filters/detail/pages, corrupted/invalid records, request guards and CLI fixed bind. No real browser, real models, Windows/H100, network exposure or deployment acceptance.
+
+- BL-003 optional Test evaluation page: append `--evaluation-copy <offline test directory> <prediction evidence JSONL>` to dashboard `serve`; directory must hold `test.sql3`, `test_results.tsv`, `TopicAnalysis_LabelList.txt`. Open `/evaluation` locally after startup validation. Run `python -m unittest -v tests.test_training_dashboard tests.test_evaluation_content_matched tests.test_prediction_model_identity`. No production copy access, browser or real model validation implied.
+
+- BL-003 Test comparison: append up to three `--compare-copy DIRECTORY EVIDENCE` arguments after explicit `--evaluation-copy DIRECTORY EVIDENCE`. Open `/comparison` locally and follow run links. Focused regression `python -m unittest -v tests.test_training_dashboard tests.test_evaluation_content_matched`; private copies only.
+
+- BL-003 cross-split diagnostics: append `--split-copy train DIRECTORY EVIDENCE` and/or `--split-copy dev DIRECTORY EVIDENCE` to the explicit Test `--evaluation-copy DIRECTORY EVIDENCE`. Each isolated copy needs train.sql3 or dev.sql3 plus corresponding prediction evidence, test_results.tsv and LabelList. Do not relabel Test predictions as Train/Dev; actual production split-specific prediction collection remains pending. Open `/cross-split`; cannot combine with `--compare-copy`. Focused private regression `python -m unittest -v tests.test_training_dashboard tests.test_evaluation_content_matched`.
+
+### BL-003 offline split prediction candidate
+
+`python -m BertScript.split_prediction --directory <fresh-private-copy> --split train --checkpoint <trusted-local-checkpoint-N> --model-type PytorchMMBERT --max-length 256` (explicit operator invocation only; not run against real models during development). Use separate fresh copy per split with fixed `train.sql3`/`dev.sql3`/`test.sql3` and `TopicAnalysis_LabelList.txt`. `python -m unittest tests.test_split_prediction tests.test_prediction_source tests.test_prediction_model_identity tests.test_prediction_evidence_reader tests.test_training_dashboard`; fixtures do not validate real runtime. Existing Test stage unchanged.
+
+BL-003 slice 24 candidate: add `--train-inventory-copy <offline-train-directory>` to the existing dashboard `serve --snapshot ... --evaluation-copy DIRECTORY EVIDENCE` only. Tests: `python -m unittest tests.test_training_dashboard tests.test_training_evaluation`. Counts are stored rows, not documents or actual training exposure.
+
+BL-003 slice 25 candidate: dashboard `serve --snapshot ... --evaluation-copy DIRECTORY EVIDENCE --training-receipt-copy RECEIPT` optionally alongside `--train-inventory-copy`. Exact receipt must already be in snapshot. Single Test only; `python -m unittest tests.test_training_dashboard tests.test_training_evaluation`.
+
+BL-003 slice 26 candidate: `--CaptureDatasetEvidence` on explicit Stage 1 invocation to publish private aggregate counts after split writers return. `python -m unittest tests.test_dataset_count_evidence tests.test_dataset_split`; no real dataset/model run in development. Parent CLI legacy/prepared forwarding and actual DatasetGenerator class with injected private TSV writers have dedicated regression coverage; full Stage 1 real writer/reader runtime remains unverified. Original #478 HEAD 54043e4 discovery failed the fixed CLI action-table contract; add only the new default-off flag and targeted coverage, retain all existing expectations.
+
+BL-003 slice 27 candidate: `read_dataset_count_evidence(path)` and `reconcile_dataset_count_copy(directory, evidence_path)` on authorized quiescent copies only. Test `python -m unittest tests.test_dataset_count_evidence_reader tests.test_dataset_count_evidence`. No Web route or content digest binding yet.
+
+Slice 28 candidate #480: #479 formal gate and squash merge completed; incorporate main as additional parent, preserve draft history and retarget main; exact-head full CI and formal review required. `python -m BertScript.training_dashboard serve --snapshot SNAPSHOT --dataset-count-copy DIRECTORY EVIDENCE`; isolated tests `python -m unittest tests.test_dataset_count_dashboard`. No real runtime/browser claim.
+
+Slice 29 candidate: `python -m BertScript.dataset_content_fingerprint --directory COPY --split train [--reference-directory COPY]` outputs aggregate JSON, mismatch exit 1, invalid input exit 2 with sanitized stderr only; `python -m unittest tests.test_dataset_content_fingerprint`. No stage producer or trainer changes; ordered content match is not original document or model consumption proof. Real large dataset performance remains unverified.
+
+Slice 30 candidate: `python -m BertScript.dataset_content_receipt --directory COPY --count-evidence RECEIPT` emits canonical JSON to stdout; operator may save to a fresh private file. Compare another authorized private copy using same count receipt and `--baseline BASELINE`. Exit 0 actual three matches (or successful baseline capture), 1 differences or non-comparable splits, 2 sanitized validation failure. `python -m unittest tests.test_dataset_content_receipt tests.test_dataset_content_fingerprint tests.test_dataset_count_evidence_reader`. No production copy use.
+
+Slice 31 (#483): add `--dataset-content-baseline BASELINE` to `python -m BertScript.training_dashboard serve --snapshot SNAPSHOT --dataset-count-copy DIRECTORY EVIDENCE`; view `/dataset-counts`. Operator-selected baseline only; fail startup on incompatible receipt or changed inputs. Tests `python -m unittest tests.test_dataset_count_dashboard tests.test_dataset_content_receipt`. No browser/real dataset claim.
+
+Stage 32 document diagnostics use the existing Stage 1 `--CaptureDatasetEvidence` only in a selected workspace. Open `/dataset-counts/lineage` from the existing dashboard command with explicit `--dataset-count-copy DIRECTORY EVIDENCE`. Run `python -m unittest tests.test_dataset_lineage tests.test_dataset_count_evidence tests.test_dataset_count_evidence_reader tests.test_dataset_count_dashboard tests.test_dataset_content_receipt`. The regression exercises actual TXT/CZJ-sample readers, dataframe transformations, TSV/SQLite writers, count/content readers and dashboard HTTP on temporary fixtures. Hosted discovery first exposed a pandas 3.1.2 width calculation failure in real XLSX export when source metadata is missing. Column sizing now measures Python string representations directly. Coverage includes a workbook with mixed and entirely missing source fields. An isolated Stage 1 CLI run with synthetic text and character-based splitting reached the normal handoff and published v2 evidence. Headless Chromium exercised dashboard navigation and narrow-screen scrolling. Representative copied datasets and Windows browser/runtime acceptance remain pending.
+
+### BL-003 offline source coverage and grouped split acceptance
+
+Use a local copy of source inputs and a new output leaf outside WorkPool and source directories. Run:
+
+```sh
+python -m DatasetConverter.document_split_experiment --source /copy/regular --fixed-source /copy/fixed --labels /copy/LabelList.txt --output /isolated/comparison --seed 42 --strategy compare
+```
+
+Omit `--fixed-source` if unused. Repeat `--source` or `--fixed-source` for multiple roots. `--width`, `--min-length`, `--train-ratio`, `--test-ratio` and `--augment-to` record the experiment settings. The comparison report lists source coverage, per-label and total allocation, ratio deviations and overlap for the same loaded inputs, plus elapsed seconds, peak process RSS and retained output bytes. Elapsed includes the local inspection and writes. RSS is a process high-water mark, not incremental memory by step. Run each `--strategy legacy` and `--strategy grouped` in separate processes and separate fresh directories to compare peaks. Resource timings are for the character divider and one worker. The report excludes its own byte length. Use progressively larger authorized copies and compare with the normal production tokenizer/worker settings separately.
+
+For local evaluation, copy the selected strategy's `test.sql3` and `TopicAnalysis_LabelList.txt` to a fresh folder. Give `BertScript.split_prediction --split test` the strategy's `output-content.json` via `--stage1-output-evidence`. Keep the resulting prediction evidence, binding and TSV together. Start the existing Dashboard with `--evaluation-copy` and `--dataset-count-copy` pointing to those respective copies, plus `--dataset-content-baseline` pointing to the producer's `output-content.json`. Additional `--compare-copy` runs are matched independently. The route exposes per-label Precision/Recall/F1/Support, document strata and descriptive findings. The joint view states that the model's actual Train use is unknown.
+
+Run `python -m unittest tests.test_document_split_experiment tests.test_split_prediction tests.test_training_dashboard` for the CLI, actual SQLite/TSV, controlled predictor and HTTP regression. Production-scale measurements and private runtimes require separately authorized copies.
+
+### BL-003 private autobiographical evaluation
+
+Prepare a JSONL file with one authorized document per line, using fields `text` and `label`. Use a literal JSON `null` for missing truth and the exact label string for annotated documents. The input and generated SQLite contain document text and stay in the private data workspace.
+
+```sh
+python -m BertScript.autobiographical_validation --manifest /copy/documents.jsonl --labels /copy/LabelList.txt --output /isolated/autobiographical-test
+python -m BertScript.split_prediction --directory /isolated/autobiographical-test --split test --checkpoint /copy/model/checkpoint-1 --model-type PytorchMMBERT --max-length 256 --autobiographical
+python -m BertScript.training_dashboard serve --snapshot /isolated/catalog.json --evaluation-copy /isolated/autobiographical-test /isolated/autobiographical-test/prediction-evidence-RUN.jsonl --autobiographical-validation
+```
+
+Use the printed prediction evidence filename in the Dashboard command. For multiple checkpoints, independently copy the prepared `test.sql3`, `TopicAnalysis_LabelList.txt` and `autobiographical-cohort.json` to a fresh directory for each prediction. Add `--compare-copy DIRECTORY EVIDENCE` for each additional evaluation. The existing comparison controls show metric differences only for the same evaluated population and model label order. Test `python -m unittest tests.test_autobiographical_validation tests.test_split_prediction tests.test_training_dashboard` using synthetic texts and an injected prediction function. Representative annotated and unlabelled material, real checkpoints and Windows/H100/private WorkPool acceptance remain pending.
+
+### BL-003 整合實機驗收
+
+使用 [BL-003 實機驗收](bl003-acceptance.md) 執行代表性來源與單次切分策略比較、可選近似文件候選、自傳的多 checkpoint 離線驗證、既有訓練收據與 Dashboard 驗收。使用 Python 3.11。輕量回歸為 `python -m unittest tests.test_training_receipt tests.test_document_split_experiment tests.test_autobiographical_validation tests.test_training_dashboard tests.test_near_document_overlap`。實機驗收需要授權的文件副本、既有封存訓練產物、真實 checkpoints 及適用主機。

@@ -13,12 +13,17 @@ if str(REPOSITORY_ROOT) not in sys.path:
 # but incompatible Windows TensorFlow DLL can break "from transformers import BertModel".
 import os
 from BertScript.classifier_stage import configure_pytorch_transformers_backend
+from BertScript.prediction_alignment import indexed_prediction_batch, restore_prediction_order
+from BertScript.prediction_evidence import publish_prediction_evidence
+from BertScript.prediction_source import load_prediction_source
+from BertScript.prediction_model_identity import capture_model_manifest
+from BertScript.training_input_observation import DEV_LIMIT, observe_training_split, stage1_match
+from BertScript.training_receipt import build_training_receipt, run_training_with_receipt
 
 configure_pytorch_transformers_backend()
 
 import setproctitle
 import torch
-import re
 import math
 import json
 import platform
@@ -52,6 +57,7 @@ from text_category_profiler.pipeline.TCF_utils import ClassfierOptionParser
 from text_category_profiler.diagnostics.device import report_classifier_device
 from text_category_profiler.pipeline.TCF_utils import datasetDirOutputDirPickers
 from text_category_profiler.pipeline.TCF_utils import get_base_model_checkpoint
+from text_category_profiler.pipeline.TCF_utils import inspect_pytorch_output_candidate
 from text_category_profiler.data.DB_utils import sqlite3Query
 from text_category_profiler.core.model_paths import resolve_local_model_directory
 from text_category_profiler.pipeline.TextClassfier_utils import getTopicLabelList
@@ -60,13 +66,14 @@ from text_category_profiler.pipeline.TextClassfier_utils import getTopicLabelLis
 class classifierJob:
     def __init__(self,testSet,finetuned_checkpoint,
                  device=0,batch_size=8,return_all_scores=False,
-                 max_length=180):
+                 max_length=180, sample_start=None):
         self.testSet = testSet
         self.finetuned_checkpoint = finetuned_checkpoint
         self.device = device
         self.batch_size = batch_size
         self.return_all_scores = return_all_scores
         self.max_length = max_length
+        self.sample_start = sample_start
     def show(self):
         print(f"The length of testSet is {len(self.testSet)}")
     def proc(self):
@@ -78,7 +85,10 @@ class classifierJob:
                               batch_size=self.batch_size,
                               return_all_scores=self.return_all_scores
                               )
-        return classifier(self.testSet)
+        predictions = classifier(self.testSet)
+        if self.sample_start is None:
+            return predictions
+        return indexed_prediction_batch(self.sample_start, len(self.testSet), predictions)
     
 def LoadSamples(
         sql3File,label2id={},istest = False,nSampleUPD = math.inf,
@@ -187,12 +197,21 @@ def trainModel():
     tokenized_dataset['train']=[]
     tokenized_dataset['validation']=[]
     
-    sql3File = os.path.join(datasetDir,"train.sql3")
-    tokenized_dataset['train'] = LoadSamples(sql3File,label2id)
-    sql3File = os.path.join(datasetDir,"dev.sql3")
-    #dev過程可能會逐步吃光GPU Mem，導致OOM，故先暫時最多只取10萬筆做為dev
-    tokenized_dataset['validation'] = LoadSamples(
-        sql3File,label2id,nSampleUPD=10*10000,allow_empty=True)
+    capture = getattr(args, "CaptureTrainingEvidence", False)
+    loaded_data = None
+    if capture:
+        observed = {}
+        for split, field in (("train", "train"), ("dev", "validation")):
+            optional = split == "dev"
+            tokenized_dataset[field], observed[split] = observe_training_split(
+                Path(datasetDir) / f"{split}.sql3", label2id, tokenize_text,
+                lambda text: len(tokenizer(text, truncation=False, verbose=False)["input_ids"]),
+                limit=DEV_LIMIT if optional else None, optional=optional)
+        loaded_data = {"splits": observed, "stage1": stage1_match(datasetDir, observed)}
+    else:
+        tokenized_dataset["train"] = LoadSamples(os.path.join(datasetDir, "train.sql3"), label2id)
+        tokenized_dataset["validation"] = LoadSamples(
+            os.path.join(datasetDir, "dev.sql3"), label2id, nSampleUPD=DEV_LIMIT, allow_empty=True)
     has_validation, evaluation_strategy = validation_runtime_config(
         tokenized_dataset['validation']
     )
@@ -268,6 +287,14 @@ def trainModel():
             **common_args
         )
     
+    prepared = None
+    if capture:
+        prepared = build_training_receipt(
+            labels=label_names, train_rows=tokenized_dataset["train"],
+            dev_rows=tokenized_dataset["validation"], model_type=args.ModelType,
+            max_length=args.MaxSeqLength, batch_size=batch_size, epochs=num_train_epochs,
+            evaluation_strategy=evaluation_strategy, save_only_model=save_only_model, loaded_data=loaded_data)
+
     trainer = Trainer(
         model,
         training_args,
@@ -277,17 +304,24 @@ def trainModel():
         compute_metrics=(compute_metrics if has_validation else None)
     )
     
-    trainer.train()
+    if prepared is None:
+        trainer.train()
+    else:
+        receipt_path = run_training_with_receipt(
+            trainer, os.path.join(datasetDir, "logs"), prepared, output_dir=outputDir)
+        print(f"Training evidence: {receipt_path.name}")
     
     print("Finished Training Model.")
     print("="*50)
 
-def PredictSamples(ActiveHTCZeroshot=False):
+def PredictSamples(ActiveHTCZeroshot=False, capture_prediction_evidence=False):
     print(f"Start to predicting samples, the outputDir is {outputDir}")
-    r = re.compile(r"^checkpoint-\d{1,}$")
-    finetuned_checkpoint = list(filter(r.match, os.listdir(outputDir)))
-    finetuned_checkpoint = sorted(finetuned_checkpoint, reverse=True)[0]
-    finetuned_checkpoint = os.path.join(outputDir,finetuned_checkpoint)
+    inspection = inspect_pytorch_output_candidate(outputDir)
+    if not inspection.usable:
+        raise ValueError(f"No usable PyTorch checkpoint in {outputDir}: "
+                         f"{inspection.rejection_reason}")
+    finetuned_checkpoint = os.path.join(outputDir, inspection.checkpoint)
+    print(f"Selected fine-tuned checkpoint: {finetuned_checkpoint} ({inspection.model_file})")
     
     device = 0 if torch.cuda.is_available() else -1
     report_classifier_device(torch)
@@ -322,23 +356,46 @@ def PredictSamples(ActiveHTCZeroshot=False):
     
     testSet = []
     sql3File = os.path.join(datasetDir,"test.sql3")
-    testSet = LoadSamples(sql3File,istest=True)    
+    source_rows = source_dataset_sha256 = model_manifest = None
+    if capture_prediction_evidence:
+        testSet, source_rows, source_dataset_sha256 = load_prediction_source(sql3File)
+        model_manifest = capture_model_manifest(
+            finetuned_checkpoint, model_type=args.ModelType,
+            label_path=os.path.join(outputDir, "TopicAnalysis_LabelList.txt"))
+    else:
+        testSet = LoadSamples(sql3File,istest=True)
     print(f"Use {nProcess} threads to predict.")
     return_all_scores = ActiveHTCZeroshot
-    DTBJobs = [classifierJob(
-        testSet=testSetCK,
-        finetuned_checkpoint=finetuned_checkpoint,
-        device = device,
-        batch_size = batch_size,
-        return_all_scores=return_all_scores,
-        max_length=args.MaxSeqLength
-        ) for testSetCK in SplitList(testSet, nChunks=nProcess)]
-    #如果開啓平行化執行classifierJob，但未關閉ShuffleJobs，
-    #輸出切片分類結果會因不明原因順序錯亂。
+    DTBJobs = []
+    expected_spans = []
+    sample_start = 0
+    for testSetCK in SplitList(testSet, nChunks=nProcess):
+        if not testSetCK:
+            continue
+        expected_spans.append((sample_start, len(testSetCK)))
+        DTBJobs.append(classifierJob(
+            testSet=testSetCK,
+            finetuned_checkpoint=finetuned_checkpoint,
+            device=device,
+            batch_size=batch_size,
+            return_all_scores=return_all_scores,
+            max_length=args.MaxSeqLength,
+            sample_start=sample_start,
+        ))
+        sample_start += len(testSetCK)
+    if sample_start != len(testSet):
+        raise ValueError("PREDICTION_INPUT_SPAN_MISMATCH")
+    # Keep legacy output order, but do not rely on scheduler return order.
     MPresult = multicoreJob(
         DTBJobs, nProcess=nProcess,
         ShuffleJobs=False).run()
-    test_result = flattenList(MPresult)
+    test_result = restore_prediction_order(expected_spans, MPresult)
+    if capture_prediction_evidence:
+        after = capture_model_manifest(
+            finetuned_checkpoint, model_type=args.ModelType,
+            label_path=os.path.join(outputDir, "TopicAnalysis_LabelList.txt"))
+        if after != model_manifest:
+            raise ValueError("PREDICTION_MODEL_MANIFEST_CHANGED")
     
     '''
     for nProcess in range(1,6):
@@ -390,6 +447,14 @@ def PredictSamples(ActiveHTCZeroshot=False):
     if ActiveHTCZeroshot == True:
         pred_output.write(f"{len(test_result)}片測試集中，共有{nHTCZS}片推論結果之類別最高機率小於{HTCZeroShotProbUPD}")
     pred_output.close()
+    if capture_prediction_evidence:
+        evidence_path = publish_prediction_evidence(
+            os.path.join(datasetDir, "logs"), inputs=testSet, predictions=test_result,
+            ranked=ActiveHTCZeroshot, result_path=os.path.join(datasetDir, testResultFN),
+            max_length=args.MaxSeqLength, source_rows=source_rows,
+            source_dataset_sha256=source_dataset_sha256, model_manifest=model_manifest,
+        )
+        print(f"Prediction evidence: {evidence_path.name}")
             
 if __name__=='__main__':
     setproctitle.setproctitle(f'TxCL_Transformer')
@@ -424,4 +489,5 @@ if __name__=='__main__':
     if args.train == True:
         trainModel()
     if args.test == True:
-        PredictSamples(ActiveHTCZeroshot=args.ActiveHTCZeroshot)
+        PredictSamples(ActiveHTCZeroshot=args.ActiveHTCZeroshot,
+                       capture_prediction_evidence=args.CapturePredictionEvidence)

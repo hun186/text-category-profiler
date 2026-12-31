@@ -98,7 +98,10 @@ from DatasetConverter.adapters.tree_source import tree_nodes
     #from sampleHandler import SampleReader
 #except:
 from DatasetConverter.sampleHandler import SampleReader
+from DatasetConverter.core.dataset_count_evidence import DatasetCountEvidence, publish_dataset_count_evidence
+from DatasetConverter.core.dataset_lineage import DOCUMENT_COLUMN, without_lineage
 from DatasetConverter.core.dataset_split import augment_training_rows
+from DatasetConverter.core.dataset_split import DatasetSplitPlan
 from DatasetConverter.core.dataset_split import build_split_plan
 from DatasetConverter.core.dataset_split import deduplicate_dataset_rows
 from DatasetConverter.core.dataset_split import ensure_train_covers_labels
@@ -197,7 +200,9 @@ class DataConvertJobGenerater():
                  DataCleanerRePatternDict = None,
                  sourceRole = "regular source",
                  cli_args = None,
-                 MPLOGGER = None
+                 MPLOGGER = None,
+                 stable_source_order = False,
+                 source_connection = None,
                  ):
         if MPLOGGER == None:
             self.MPLOGGER = MPlogger()
@@ -205,6 +210,8 @@ class DataConvertJobGenerater():
             self.MPLOGGER = MPLOGGER
         self.datasetSubDir = datasetSubDir
         self.sourceRole = sourceRole
+        self.stable_source_order = stable_source_order
+        self.source_connection = source_connection or lite.connect
         self.cli_args = cli_args
         self.ROOTPATHList = list(ROOTPATHList or [])
         #self.SQLFile = SQLFile
@@ -381,6 +388,8 @@ class DataConvertJobGenerater():
             walker=walk_files,
         )
         nOri = len(fiL)
+        if self.stable_source_order:
+            fiL.sort()
         #利用Hash比對各檔案前100MB是否相同，以去除同樣檔案。
         if self.RemoveDumpArticle == True:
             fiL = self.RemoveDumpArt(fiL)
@@ -504,7 +513,7 @@ class DataConvertJobGenerater():
         for CZJSQL in self.CZJCorpusSQLFileList:
             TitleList = read_czj_corpus_titles(
                 CZJSQL,
-                connect=lite.connect,
+                connect=self.source_connection,
             )
             CZJCorpusJobList.extend(
                 [(ti,CZJSQL) for ti in TitleList])
@@ -542,7 +551,9 @@ class DataConvertJobGenerater():
                 OnlyLettersDigitsLabels = self.OnlyLettersDigitsLabels,
                 RBActive = RBActiveFin,
                 DataCleanerRePatternDict = self.DataCleanerRePatternDict,
-                MPLOGGER = self.MPLOGGER
+                MPLOGGER = self.MPLOGGER,
+                capture_lineage=getattr(self.cli_args, "CaptureDatasetEvidence", False),
+                source_connection=self.source_connection,
                 )
             DTBJobs.append(Job)
         #random.shuffle(DTBJobs)
@@ -566,7 +577,8 @@ def BuildSamplesDfFromPaths(
     start_time=None,
     sourceRole="regular source",
     cli_args=None,
-    MPLOGGER = None):
+    MPLOGGER = None,
+    evidence=None):
     '''
     處理指定路徑，轉換成樣本DataFrame，其中rows_list為字典清單，如：[
     {'file': 'FixedTest/FixedTest_8050/Using/20220301/#T#[CN-IND Boundary]/老一辈革命家处理中印边界问题的对策方法.txt', 'InLabel': 'CN-IND Boundary', 'OutLabel': 'CN-IND Boundary', 'text': '文献研究室研究员，北京100017〕', 'PartNO': 65},....]
@@ -611,7 +623,6 @@ def BuildSamplesDfFromPaths(
         **DCkwargs
         )
     
-    datasetCountOFP = open(datasetCountOFN,mode='at',encoding='utf-8')
     DTBJobs = DCJG.run()
     # 將每個已發現的檔案、ES document 或 corpus title 轉成 SampleReader job，
     # 再匯集各 job 返回的 sample rows。
@@ -648,6 +659,8 @@ def BuildSamplesDfFromPaths(
             source_stage=f"{sourceRole} reader",
         )
     )
+    if evidence is not None and evidence.lineage is not None:
+        evidence.lineage.observe_readers(MPresult)
     MultiLabelCountList = list(collected_samples.multi_label_counts)
     key_values(f"{sourceRole.title()} row collection result", [
         ("reader results returned", len(MPresult)),
@@ -675,7 +688,7 @@ def BuildSamplesDfFromPaths(
             Counter([row['OutLabel'] for row in rows_list]),
             orient='index')
         df_Counter.columns = ["Loaded Samples Count"]
-        df_Counter.sort_values(by='Loaded Samples Count',ascending=False, inplace=True)
+        df_Counter = df_Counter.sort_values(by="Loaded Samples Count", ascending=False)
         if OUTPUTMAIN_Counter is None:
             OUTPUTMAIN_Counter = OUTPUTMAIN.replace("_with_filename","")+"_labels_count"
         dfOutputer(df_Counter, OUTPUTMAIN_Counter,
@@ -688,9 +701,15 @@ def BuildSamplesDfFromPaths(
         )
 
 
+    # Private ancestry must not change legacy all-column duplicate removal.
+    dedup_columns = []
+    if evidence is not None:
+        dedup_columns = list(dict.fromkeys(
+            column for row in rows_list for column in row if column != DOCUMENT_COLUMN
+        ))
     df = DictRowsListToDF(
         rows_list,start_time=start_time,
-        #RemoveDumpBasedOnCols=['file','OutLabel','text'],
+        RemoveDumpBasedOnCols=dedup_columns,
         # Keep the sample handoff schema even when this particular source is
         # empty. Test-only runs load FixedTest rows later in DatasetGenerator.
         Cols=columns_for_sample_rows(rows_list),
@@ -714,10 +733,6 @@ def BuildSamplesDfFromPaths(
         ("elapsed seconds", f"{time.time() - start_time:.4f}"),
     ], icon="·")
     
-    #儲存標籤映射函數。
-    for y in sorted(set([DCJG.LabelConvertDict[x] for x in LabelList])):
-        datasetCountOFP.write(y+"\n")
-
     #統計輸出樣本數量
     MES = "There are totally {} samples converted, cf {} or {} for filename.".format(
         df.shape[0], OUTPUTMAIN+".tsv", OUTPUTMAIN+".sql3")
@@ -726,8 +741,10 @@ def BuildSamplesDfFromPaths(
         ("tsv", OUTPUTMAIN+".tsv"),
         ("sqlite", OUTPUTMAIN+".sql3"),
     ], icon="·")
-    datasetCountOFP.write(MES + "\n")
-    datasetCountOFP.close()
+    with open(datasetCountOFN, mode="at", encoding="utf-8") as dataset_count:
+        for label in sorted({DCJG.LabelConvertDict[x] for x in LabelList}):
+            dataset_count.write(label + "\n")
+        dataset_count.write(MES + "\n")
     return df
 
 def GetDataSRC(df):
@@ -808,7 +825,9 @@ class DatasetGenerator:
         def run(self):
             dfOutputer(self.df[['OutLabel','text']],
                        self.OUTPUTMAIN, IndexCols=self.IndexCols).run()
-            if '\0' in open(self.OUTPUTMAIN+".tsv", encoding="utf-8").read():
+            with open(self.OUTPUTMAIN+".tsv", encoding="utf-8") as stream:
+                has_nulls = '\0' in stream.read()
+            if has_nulls:
                 CheckResult = "are"
             else:
                 CheckResult = "are not"
@@ -834,6 +853,11 @@ class DatasetGenerator:
                  nProcess = 1,
                  cli_args = None,
                  MPLOGGER = None,
+                 evidence = None,
+                 split_seed = None,
+                 split_documents = None,
+                 prepared_fixed_test = None,
+                 publish_output_binding = False,
                  ):
         self.df = df
         self.OUTPUTMAIN = OUTPUTMAIN
@@ -847,6 +871,11 @@ class DatasetGenerator:
         self.esJob = deepcopy(esJob) if esJob is not None else {}
         self.DCkwargs = deepcopy(DCkwargs) if DCkwargs is not None else {}
         self.cli_args = cli_args
+        self.evidence = evidence
+        self.split_seed = split_seed
+        self.split_documents = split_documents
+        self.prepared_fixed_test = prepared_fixed_test
+        self.publish_output_binding = publish_output_binding
         if datasetCountOFN == None:
             self.datasetCountOFN = os.path.join("dataset","dataset.txt")
         else:
@@ -872,9 +901,17 @@ class DatasetGenerator:
         if self.DataAugmentationGoal > 0 and not self.df.empty:
             # Preserve the legacy randomized source order without mixing
             # augmented variants into validation or test data.
-            self.df = self.df.sample(frac=1).reset_index(drop=True)
+            self.df = self.df.sample(frac=1, random_state=self.split_seed).reset_index(drop=True)
+        evidence = self.evidence
+        if evidence is None and getattr(self.cli_args, "CaptureDatasetEvidence", False):
+            # Prebuilt frames have no observation of the original read phase.
+            evidence = DatasetCountEvidence()
+        if evidence is not None:
+            evidence.observe("regular_before_dedup", self.df)
         nBeforeDedup = len(self.df)
         self.df = deduplicate_dataset_rows(self.df)
+        if evidence is not None:
+            evidence.observe("regular_after_dedup", self.df)
         key_values("Dataset deduplication", [
             ("original rows", nBeforeDedup),
             ("removed rows", nBeforeDedup - len(self.df)),
@@ -910,18 +947,21 @@ class DatasetGenerator:
             train_ratio=self.DatasetRatio["Train"],
             test_ratio=self.DatasetRatio["Test"],
         )
-        split_plan = expand_train_to_cover_labels(
-            ratio_split_plan,
-            row_count=nDataset,
-            label_count=self.df["OutLabel"].dropna().nunique(),
-        )
-        if split_plan != ratio_split_plan:
-            warning(
-                "Training split expanded from "
-                f"{ratio_split_plan.train} to {split_plan.train} source rows "
-                "so every valid label can occur in training."
+        if self.split_documents is None:
+            split_plan = expand_train_to_cover_labels(
+                ratio_split_plan, row_count=nDataset, label_count=self.df["OutLabel"].dropna().nunique(),
             )
-        self.df = ensure_train_covers_labels(self.df, split_plan.train)
+            if split_plan != ratio_split_plan:
+                warning(
+                    "Training split expanded from "
+                    f"{ratio_split_plan.train} to {split_plan.train} source rows "
+                    "so every valid label can occur in training."
+                )
+            self.df = ensure_train_covers_labels(self.df, split_plan.train)
+            splits = iter_dataset_splits(self.df, split_plan)
+        else:
+            splits = self.split_documents(self.df, ratio_split_plan)
+            split_plan = DatasetSplitPlan(**{name: len(frame) for name, frame in splits})
         nDict = dict(split_plan.items())
         #FNDdict = {"train":"train.tsv", "validation":"dev.tsv", "test":"test.tsv"}
         MFNDdict = {"train":"train", "validation":"dev", "test":"test"}
@@ -936,8 +976,10 @@ class DatasetGenerator:
             ("fixed test paths", summarize_sequence(self.FixedTestPATHList, limit=4)),
         ], icon="·")
         DTBJobs = []
-        for key, Partdf in iter_dataset_splits(self.df, split_plan):
+        for key, Partdf in splits:
             key_values("Generate dataset split", [("split", key), ("planned rows", nDict[key])], icon="·")
+            if evidence is not None:
+                evidence.observe({"train": "train_source", "validation": "dev", "test": "test_regular"}[key], Partdf)
             if key == "train":
                 source_train_rows = len(Partdf)
                 Partdf, augmented_rows = augment_training_rows(
@@ -948,8 +990,10 @@ class DatasetGenerator:
                 nDict["train_source"] = source_train_rows
                 nDict["train_augmented"] = augmented_rows
                 nDict["train"] = len(Partdf)
+                if evidence is not None:
+                    evidence.observe("train_output", Partdf)
                 if augmented_rows > 0:
-                    Partdf = Partdf.sample(frac=1).reset_index(drop=True)
+                    Partdf = Partdf.sample(frac=1, random_state=self.split_seed).reset_index(drop=True)
                 key_values("Training data augmentation", [
                     ("target rows per label", self.DataAugmentationGoal),
                     ("source rows", source_train_rows),
@@ -958,7 +1002,9 @@ class DatasetGenerator:
                 ], icon="·")
             #Partdf["dataType"].astype("category")
             if key == "test":
-                if len(FixfiL) > 0:
+                if self.prepared_fixed_test is not None:
+                    FT_df = self.prepared_fixed_test
+                elif len(FixfiL) > 0:
                     FT_df = BuildSamplesDfFromPaths(
                         datasetSubDir = self.datasetSubDir,
                         ROOTPATHList = self.FixedTestPATHList,
@@ -968,6 +1014,7 @@ class DatasetGenerator:
                         Count_SQL_table = "sampleCount_FixedTest",
                         sourceRole="fixed test source",
                         cli_args=self.cli_args,
+                        evidence=evidence,
                         DCkwargs = self.DCkwargs)
                 else:
                     FT_df = empty_dataframe()
@@ -979,6 +1026,8 @@ class DatasetGenerator:
                     ("rows", len(FT_df)),
                 ], icon="·")
                 #print("Partdf bf add FT",Partdf)
+                if evidence is not None:
+                    evidence.observe("test_fixed", FT_df)
                 Partdf = concat_dataframes(
                     [Partdf, FT_df], ignore_index=True
                 )
@@ -987,6 +1036,8 @@ class DatasetGenerator:
                 #print("FT_df",FT_df)
                 #print("self.OUTPUTMAIN_FT", self.OUTPUTMAIN_FT)
                 #print("self.IndexCols",self.IndexCols)
+                if evidence is not None and evidence.lineage is not None:
+                    FT_df = without_lineage(FT_df)
                 dfOutputer(FT_df, self.OUTPUTMAIN_FT, IndexCols=self.IndexCols).run()
                 if self.esJob != dict():
                     es_df = BuildSamplesDfFromPaths(
@@ -998,6 +1049,7 @@ class DatasetGenerator:
                         Count_SQL_table = "sampleCount_Elasticsearch",
                         sourceRole="Elasticsearch source",
                         cli_args=self.cli_args,
+                        evidence=evidence,
                         DCkwargs = self.DCkwargs)
                     key_values("Elasticsearch test samples", [
                         ("index", self.esJob["indexname"]),
@@ -1009,9 +1061,15 @@ class DatasetGenerator:
                 # zero-row output; do not let an untyped 0x0 placeholder
                 # bypass the required canonical text/Src index contract.
                 es_df = preserve_empty_source_metadata_schema(es_df)
+                if evidence is not None:
+                    evidence.observe("test_es", es_df)
                 Partdf = concat_dataframes(
                     [Partdf, es_df], ignore_index=True
                 )
+                if evidence is not None:
+                    evidence.observe("test_output", Partdf)
+                    if evidence.lineage is not None:
+                        es_df = without_lineage(es_df)
                 key_values("Elasticsearch output", [("output", self.OUTPUTMAIN_es), ("rows", len(es_df))], icon="·")
                 dfOutputer(es_df, self.OUTPUTMAIN_es, IndexCols=self.IndexCols).run()
 
@@ -1054,6 +1112,14 @@ class DatasetGenerator:
             nDFOPTProcess = self.nProcess
         multicoreJob(
             DTBJobs, nProcess=nDFOPTProcess).run()
+        if evidence is not None:
+            path = publish_dataset_count_evidence(
+                os.path.join(self.datasetSubDir, "OnlyForRecord"), evidence.finish())
+            info(f"Dataset count evidence: {path.name}")
+            if self.publish_output_binding:
+                from BertScript.stage1_output_capture import capture_generated_output
+                binding = capture_generated_output(self.datasetSubDir, path)
+                info(f"Stage 1 SQL output evidence: {binding.name}")
         try:
             with open(os.path.join(
                 self.datasetSubDir,"OnlyForRecord", "nDict.json"),
@@ -1337,6 +1403,9 @@ def main(argv=None):
     section("Dataset file generation", detail="開始產製資料集檔案。", icon="🧾")
     #print(f"{Fore.LIGHTYELLOW_EX}args.BertDatasetSubDir:{args.BertDatasetSubDir}{Fore.RESET}")
     #time.sleep(15)
+    evidence = None
+    if getattr(args, "CaptureDatasetEvidence", False):
+        evidence = DatasetCountEvidence(capture_lineage=True)
     df = BuildSamplesDfFromPaths(
         datasetSubDir = args.BertDatasetSubDir,
         ROOTPATHList = ROOTPATHList,
@@ -1346,6 +1415,7 @@ def main(argv=None):
         nProcess = nProcess,
         DCkwargs = converter_settings,
         cli_args=args,
+        evidence=evidence,
         start_time=context.stage_start_time)
     
     #以下排序程式碼會將輸出依文本及檔名排序，以供快速查閱中文亂碼，僅供debug使用。
@@ -1355,13 +1425,14 @@ def main(argv=None):
     #輸出總表，包含所有樣本之label、text及檔名資訊
     DTBJobs = []
     IndexCols = ["text", "Src"]
-    DTBJobs.append(dfOutputer(df, OUTPUTMAIN, IndexCols=IndexCols))
+    source_output = without_lineage(df)
+    DTBJobs.append(dfOutputer(source_output, OUTPUTMAIN, IndexCols=IndexCols))
     
     #將轉換成完成之資料集df以Sunburst視覺化方式顯示，並輸出html存檔。
     #if SQLFile != "":
         #StasticSwitch = False
     if STATISTICS_ENABLED == True:
-        DTBJobs.extend(GenStasticsVisJobs(df, args.BertDatasetSubDir))
+        DTBJobs.extend(GenStasticsVisJobs(source_output, args.BertDatasetSubDir))
     
     if len(df) < 2000000:
         DTBJnProcess = nProcess
@@ -1393,6 +1464,8 @@ def main(argv=None):
                      #datasetCountOFN = datasetCountOFN,
                      nProcess=nProcess,
                      cli_args=args,
+                     evidence=evidence,
+                     publish_output_binding=evidence is not None,
                      datasetSubDir=args.BertDatasetSubDir).run()
     
     elapsed = time.time()-context.stage_start_time

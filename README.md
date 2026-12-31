@@ -9,6 +9,16 @@
 - 主要限制：根目錄有 `requirements.txt`、多組 GitHub Actions CI 與輕量測試，但沒有可通用於所有 CPU／CUDA 主機的完整 lockfile；正式資料集、模型、工作池與部分外部路徑需由使用者提供。
 
 
+## 學術研究成果 / Research
+
+**TRR-001（v1.3）** — James Chen, Independent Researcher (2026).
+
+*Explainable Document Recommendation through Hierarchical Taxonomy Graphs and Segment-Level Text Composition Analysis*（融合階層式類別圖譜與文本組成分析之可解釋文件推薦方法）。
+
+- 作者提供的 Zenodo DOI：[10.5281/zenodo.24911283](https://doi.org/10.5281/zenodo.24911283)；作者已回報上傳，公開生效與上傳檔案仍待獨立核對。
+- [研究成果索引](research/README.md)｜[引用資訊](CITATION.cff)｜[版本與 Release 紀錄](research/publication_history.md)。
+- 技術研究報告，未經同儕審查；歷史模型效能為作者提供的觀察，非獨立重現的結果。報告版本不等於程式版本。
+
 ## 核心能力
 
 | 能力層 | 解決的問題 | 方法 |

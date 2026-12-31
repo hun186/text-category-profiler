@@ -56,15 +56,15 @@ class textReader:
                 #text = data["rawInfo"]["content"] 
         else:
             try:
-                text = open(
-                    self.file, mode="rt", encoding=self.encoding).read(self.nBytes).replace("\0","")
+                with open(self.file, mode="rt", encoding=self.encoding) as stream:
+                    text = stream.read(self.nBytes).replace("\0", "")
             except UnicodeDecodeError:
                 try:
                     MES = "Fail to use utf-8 to read file {}.\n".format(
                         self.file)
                     self.MPLOGGER.logW(MES)
-                    text = open(
-                        self.file, mode="rt").read(self.nBytes).replace("\0","")
+                    with open(self.file, mode="rt") as stream:
+                        text = stream.read(self.nBytes).replace("\0", "")
                 except:
                     MES = "Fail to use cp950 to read file {}.\n".format(
                         self.file)

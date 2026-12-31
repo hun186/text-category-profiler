@@ -378,6 +378,16 @@ def ClassfierOptionParser(argv=None):
               "Default is False; use --SaveOptimizer true to keep it."),
         type=str2bool, default=False)
     parser.add_argument(
+        "--CapturePredictionEvidence", nargs="?", const=True, type=str2bool, default=False,
+        help=("Opt in to prediction positions, input hashes and pipeline scores (no raw text). "
+              "Accepts a bare flag or explicit true/false for stage forwarding."))
+    parser.add_argument(
+        "--CaptureDatasetEvidence", nargs="?", const=True, type=str2bool, default=False,
+        help="Opt in to Stage 1 aggregate source-key, split and augmentation counts.")
+    parser.add_argument(
+        "--CaptureTrainingEvidence", nargs="?", const=True, type=str2bool, default=False,
+        help="Opt in to prepared Train/Dev counts and Trainer call lifecycle receipt.")
+    parser.add_argument(
         "-TextSum", "--TextSummarization", help="For article with score over 1000, output cutted texts to Generative Summary, default is False",
         type=str2bool, default=False)
 

@@ -327,7 +327,7 @@ def _prepare_classifier(active_plan, *, render_pytorch_command):
             "plan": execution_plan,
             "result_files": testResFile,
             "wait_until_stable": lambda filename: WaitUntilFileIsStable(
-                filename, WatchedTimeBound=WatchedTimeBound),
+                filename, WatchedTimeBound=WatchedTimeBound, raise_on_timeout=True),
         }
 
 
@@ -395,7 +395,7 @@ def _build_classifier_plan(argv, stage_api):
             _prepare_classifier,
             render_pytorch_command=stage_api.render_pytorch_command),
         "system": os.system,
-        "wait_until_stable": WaitUntilFileIsStable,
+        "wait_until_stable": partial(WaitUntilFileIsStable, raise_on_timeout=True),
         "rename": _classifier_transition_noreplace,
         "warn": warning,
         "handoff": _classifier_handoff,

@@ -2,6 +2,7 @@ import argparse
 import importlib.util
 from pathlib import Path
 import sys
+import shlex
 import types
 import unittest
 from unittest.mock import patch
@@ -105,6 +106,9 @@ EXPECTED_ACTIONS = [
     ("SummarizePerformance", ("-SumPerf", "--SummarizePerformance"), False),
     ("keep_checkpoint_max", ("-keep_checkpoint_max", "--keep_checkpoint_max"), 1),
     ("SaveOptimizer", ("-SaveOptimizer", "--SaveOptimizer"), False),
+    ("CapturePredictionEvidence", ("--CapturePredictionEvidence",), False),
+    ("CaptureDatasetEvidence", ("--CaptureDatasetEvidence",), False),
+    ("CaptureTrainingEvidence", ("--CaptureTrainingEvidence",), False),
     ("TextSummarization", ("-TextSum", "--TextSummarization"), False),
     ("nProcess", ("-nProc", "--nProcess"), 1),
     ("nProcessSPC", ("-nProcSPC", "--nProcessSPC"), 1),
@@ -134,6 +138,100 @@ class ClassifierCliContractTests(unittest.TestCase):
 
     def test_canonical_aliases_and_defaults_are_stable(self):
         self.assertEqual(EXPECTED_ACTIONS, self._action_table())
+
+    def test_prediction_capture_direct_parser_accepts_flag_and_explicit_values(self):
+        for argv, expected in (
+            ([], False), (["--CapturePredictionEvidence"], True),
+            (["--CapturePredictionEvidence", "True"], True),
+            (["--CapturePredictionEvidence", "False"], False),
+            (["--CapturePredictionEvidence=True"], True),
+            (["--CapturePredictionEvidence=False"], False),
+        ):
+            with self.subTest(argv=argv):
+                self.assertIs(self.module.ClassfierOptionParser(argv).CapturePredictionEvidence,
+                              expected)
+
+    def test_prediction_capture_root_to_stage_parser_roundtrip(self):
+        from text_category_profiler.pipeline.commands import (
+            dataset_command, classifier_command, combine_command, visualization_command,
+        )
+        for enabled in (False, True):
+            for prepared in (False, True):
+                root = self.module.ClassfierOptionParser([
+                    "--CapturePredictionEvidence", str(enabled),
+                    "--PreparedTaxonomy", str(prepared),
+                ])
+                for factory in (dataset_command, classifier_command,
+                                combine_command, visualization_command):
+                    with self.subTest(enabled=enabled, prepared=prepared,
+                                      stage=factory.__name__):
+                        command = factory(root, args_renderer=self.module.convert_to_args_str)
+                        invocation = command.invocation(root)
+                        if prepared:
+                            self.assertIn(f"--CapturePredictionEvidence={enabled}", invocation)
+                            forwarded = list(invocation[2:])
+                        else:
+                            self.assertIn(f"--CapturePredictionEvidence {enabled}", invocation)
+                            forwarded = shlex.split(invocation)[2:]
+                        child = self.module.ClassfierOptionParser(forwarded)
+                        self.assertIs(child.CapturePredictionEvidence, enabled)
+                        self.assertIs(child.PreparedTaxonomy, prepared)
+
+    def test_prediction_capture_classifier_renderer_parser_roundtrip(self):
+        from BertScript.classifier_stage import render_pytorch_command
+        for enabled in (False, True):
+            root = self.module.ClassfierOptionParser([
+                "--CapturePredictionEvidence", str(enabled),
+            ])
+            command = render_pytorch_command(root, "/d", "/m", "/b")
+            # Redirection is performed by the shell, not argparse.
+            forwarded = shlex.split(command.split(' > ', 1)[0])[2:]
+            child = self.module.ClassfierOptionParser(forwarded)
+            self.assertIs(child.CapturePredictionEvidence, enabled)
+
+    def test_dataset_capture_direct_and_parent_to_stage_roundtrip(self):
+        from text_category_profiler.pipeline.commands import dataset_command
+        from BertScript.classifier_stage import render_pytorch_command
+        for argv, enabled in (([], False), (["--CaptureDatasetEvidence"], True),
+                              (["--CaptureDatasetEvidence", "False"], False),
+                              (["--CaptureDatasetEvidence=True"], True)):
+            for prepared in (False, True):
+                with self.subTest(argv=argv, prepared=prepared):
+                    root = self.module.ClassfierOptionParser(
+                        argv + ["--PreparedTaxonomy", str(prepared)])
+                    self.assertIs(root.CaptureDatasetEvidence, enabled)
+                    command = dataset_command(root, args_renderer=self.module.convert_to_args_str)
+                    invocation = command.invocation(root)
+                    forwarded = list(invocation[2:]) if prepared else shlex.split(invocation)[2:]
+                    self.assertIs(self.module.ClassfierOptionParser(forwarded).CaptureDatasetEvidence,
+                                  enabled)
+                    self.assertNotIn("--CaptureDatasetEvidence",
+                                     render_pytorch_command(root, "/d", "/m", "/b"))
+
+    def test_training_capture_root_stage_and_renderer_roundtrip(self):
+        from text_category_profiler.pipeline.commands import (
+            dataset_command, classifier_command, combine_command, visualization_command,
+        )
+        from BertScript.classifier_stage import render_pytorch_command
+        self.assertTrue(self.module.ClassfierOptionParser(
+            ["--CaptureTrainingEvidence"]).CaptureTrainingEvidence)
+        for enabled in (False, True):
+            for prepared in (False, True):
+                root = self.module.ClassfierOptionParser([
+                    "--CaptureTrainingEvidence", str(enabled),
+                    "--PreparedTaxonomy", str(prepared),
+                ])
+                for factory in (dataset_command, classifier_command,
+                                combine_command, visualization_command):
+                    command = factory(root, args_renderer=self.module.convert_to_args_str)
+                    invocation = command.invocation(root)
+                    forwarded = list(invocation[2:]) if prepared else shlex.split(invocation)[2:]
+                    self.assertIs(self.module.ClassfierOptionParser(forwarded).CaptureTrainingEvidence,
+                                  enabled)
+                rendered = render_pytorch_command(root, "/d", "/m", "/b")
+                forwarded = shlex.split(rendered.split(' > ', 1)[0])[2:]
+                self.assertIs(self.module.ClassfierOptionParser(forwarded).CaptureTrainingEvidence,
+                              enabled)
 
     def test_supported_models_are_pytorch_only(self):
         from contextlib import redirect_stderr

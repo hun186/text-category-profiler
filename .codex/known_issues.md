@@ -10,7 +10,6 @@
 | `KI-012` | High | Stage-local `sampleSrc` replace 與 `text_Index` 建立分兩步，寫入程序於表替換已提交後／索引建立前終止時可能留下新資料及缺失索引（即使 `PRAGMA integrity_check=ok`） | `DatasetConverter`／`BertScript` stage-local SQLite writer 的中斷恢復與後續索引依賴 | 不在正式 WorkPool 注入中斷；部署前保留獨立備份及現有狀態監控；下一批需設計經 Review 的原子 commit／recover 方案，再做私人測試與 Windows/內網驗收 | `text_category_profiler/data/stage_sql.py` 寫入順序、私人隔離程序中斷重現；`scripts/bl001_stage_sqlite_atomicity_probe.py`；2026-11-16 Windows/Anaconda 私有 SQLite 實測：integrity=ok、original_preserved=false、new_partial_rows_present=true、text_index_present=false | Open（核心修復 Windows 私有 SQLite 實機已 PASS：原子性 21 tests、PASS_ATOMICITY、持鎖測試 PASS，多程序六項 PASS；**正式 WorkPool、殘留候選表清理與大型資料驗收仍未完成**） |
 | `KI-010` | Medium | Windows Anaconda PATH 包含獨立 `.` 項目時，CombineTestResult 成功後完整 Stage 4 於 Tulip 預檢立即中斷（`TULIP_WINDOWS_PATH_RELATIVE`） | 已完成分類的 `_rdy_for_TestResultVis` 待視覺化工作池、完整 GUI 啟動 | 舊版同一 CMD 暫時清除獨立 PATH `.` 再**只執行 Stage 4**；修正版共用 `execution.process` 路徑修復：TCFMain 在啟動分類前清理／驗證，Stage 4 直接啟動時清理，延遲 Tulip import 前重驗；僅刪除 `.`, `.\\`, `./` 等目錄等價項，其他相對路徑仍 fail closed，Doctor 不寫入環境 | 2026-11-09 Windows/Anaconda：dataset_20261109140948_PytorchMMBERT_pt8059 已完成 CombineTestResult，Stage 4 `Test_result_Vis.py:34` 因 PATH `.` 中斷；`tests/test_visualization_stage.py`、`tests/test_stage4_doctor.py` | Open（程式修正候選；Windows 重新執行 Stage 4 與完整 GUI 尚未驗收） |
 | `KI-003` | Medium | 已有隔離 root smoke，但尚缺 post-merge real-model/GPU acceptance evidence | 完整 runtime 驗證 | Layer A 啟用時必須 PASS；Layer B 留待明確 real-runtime inputs 與 H100/CUDA acceptance | `tests/test_full_pipeline_smoke.py`、`tests/test_full_pipeline_real_runtime.py`、`.codex/workflows.md` | Open |
-| `KI-005` | Low | 過去根 `requirements.txt` 未宣告 `GPUtil`，repository-wide discovery 因而產生 2 個 dependency errors；根 GPUtil 已宣告；PR #145 fresh targeted lightweight discovery 912 OK（2 SKIP），但仍待完整 root requirements 環境驗證 | lightweight repository-wide validation | CI 已針對所需套件安裝 GPUtil/pymongo/elasticsearch/pytz 並獲 PASS；完整 root requirements 安裝仍未驗證，不能等同完整 runtime acceptance | `tests/test_df_utils.py` → `text_category_profiler.data.df_utils` → `text_category_profiler.core.utilities`；Codex review of PR #119 | Open |
 | `KI-009` | Medium | Windows/Anaconda 安裝 TensorFlow 但其原生 DLL 無法初始化時，PyTorch 的 `from transformers import BertModel` 仍可能間接匯入 TensorFlow 而中止 | Stage 2 `PytorchMMBERT`、`PytorchXLM` 等 transformers 分類入口 | Windows CMD 以 `set "USE_TF=0"`、`set "USE_TORCH=1"` 在同個終端機啟動；本 PR 在 PyTorch 專用入口先設兩旗標 | 使用者 2026-10-28 Windows 實機：未設 env 發生 `_pywrap_tensorflow_internal` DLL 錯誤；設 env 後 BertModel import 及完整流程 PASS | Open（自動設定待 Windows 實機驗收） |
 | `KI-008` | High | Stage 4 Dash 篩選時 table→filter→chart→page_current 回授循環；非空 filter 在表格重掛載時重複寫 SQL/XLS，0 筆篩選會鎖死 Windows UI | Windows Dash 前端、輸出磁碟及 CPU，受影響的 Stage 4 工作池可能停在 `is_running_TestResultVis` | 未更新前先關閉 Stage 4 服務，勿反覆重跑或手動改名工作池。候選修正：將 Filter 回傳加 revision 狀態、斷開 chart→page_current→table 強制回授、以最後篩選狀態擋掉重掛載重算、針對同頁重新掛載擋自我觸發 | 2026-11-09 Windows/Anaconda 使用者實機：`{InfoScoreMean} i< 10`、0 筆、`FilteredDF_update → ChunkDF_update → table_update` 反覆執行並寫入 `FilteredPreambleCols_df`；`tests/test_visualization_stage.py` 回歸測試 | Open（Hosted CI／Review 尚需驗證；Windows 真實篩選、清除、排序、翻頁尚未驗收） |
 | `KI-006` | High | Elasticsearch credential 曾硬編碼於 repository source/sample config/setup notes；current source 已移除 tracked credential literals，runtime config 改由 `TCP_ELASTIC_PASSWORD` 注入，但既有 Git 歷史仍可能包含舊值，外部輪替狀態尚未確認 | 仍接受舊 credential 的 Elasticsearch 環境 | 立即在 Elasticsearch 端輪替該 credential，部署時以 `TCP_ELASTIC_PASSWORD` 注入；不要把新 secret commit 到 Git | `tests/test_es_secret_config.py` 掃描 current tracked ES surfaces；Git history 未重寫 | Open |
@@ -80,16 +79,6 @@
 - 修復條件：在 Elasticsearch 端完成 credential rotation，確認舊 credential 已失效，部署改用 secret/environment injection，之後可將本項標記 Resolved。
 - 狀態：Open。
 
-### `KI-005` — GPUtil 根依賴宣告已補齊，待 full discovery 驗證
-
-- 首次確認日期與環境：2026-10-01，PR #119 Codex review 的乾淨安裝環境。
-- 最小重現方式或證據位置：修正前依根 `requirements.txt` 建立環境後執行 `python -m unittest discover -s tests`；`tests/test_df_utils.py` 載入 `text_category_profiler.data.df_utils`，再到 `text_category_profiler.core.utilities` 的 unconditional `import GPUtil`。
-- 預期與實際行為：repository-wide lightweight discovery 原先被文件描述為可直接使用的 dependency-light gate；實際修正前產生 2 個 `ModuleNotFoundError: No module named 'GPUtil'`；根依賴已補 GPUtil；PR #145 的 fresh Python 3.11 targeted deps Hosted run `41024022467` 完整執行 912 tests OK（skipped=2），但沒有安裝全 root requirements。為重現可移除該 run 已顯示的 `GPUtil`、`pymongo`、`pytz` 等套件，兩個 DataFrame 測試會出 dependency errors。
-- 影響、嚴重度與受影響範圍：Low；不代表本次 PackageImport/path migration 回歸，但會阻止以乾淨 `requirements.txt` 環境取得 repository-wide clean PASS evidence。
-- 已知 workaround 及其不足：已有 Hosted targeted dependency set 的完整 unittest discovery 912 OK（2 opt-in SKIP）與 artifact `12963076869`；仍不能取代全 root requirements 安裝、模型/GPU runtime 或最後合併後最新 main 的獨立驗收。
-- 修復條件：明確決定並實作 dependency policy（根依賴宣告已補上 `GPUtil`；另外可評估是否解耦不需要 GPU probe 的 lightweight import path），並取得 fresh repository-wide discovery PASS。
-- 狀態：Open（fresh targeted env full unittest discovery 已 PASS；完整 root requirements 安裝及 postmerge latest main gate 仍待確認）。
-
 ### `KI-003` — 缺少完整 pipeline smoke test
 
 - 首次確認日期與環境：2026-09-15，Phase 0 current-state reconciliation。
@@ -104,10 +93,22 @@
 
 | ID | 解決摘要 | 驗證 | 日期 | 相關變更／決策 |
 | --- | --- | --- | --- | --- |
+| `KI-005` | GPUtil 與其餘已知 root direct dependencies 已補齊；fresh full root manifest Linux CPU 驗收完成，不代表 Windows／模型／GPU／WorkPool | run `47864656796`：pip check、native Louvain、Layer A 2/2 PASS；full discovery 2173 tests × 2，each 23 SKIP／0 FAIL | 2026-12-08 | #450、main `d161834b` |
 | `KI-007` | Windows Anaconda Dash import 的舊 `comm` 阻擋已處理；PR #122 補齊 `comm>=0.2.3` 與精確診斷，後續實機確認 Dash 能啟動、分類流程可跑完。KI-003 與 KI-008 的獨立驗收未被此結果取代 | PR #122 exact-head Hosted/Review PASS；2026-10-28 使用者 Windows 實機回報 | 2026-10-28 | PR #122、`BertScript/visualization_stage.py` |
 | `KI-002` | PR #98 已以 temporary filesystem 的 root-level WeiTech lifecycle characterization 覆蓋 queue acquisition、canonical test stages、offered-output delivery 與 processed completion；不再列為 current open issue | `tests/test_tcf_workpool_characterization.py` | 2026-09-22 | PR #98 |
-| `KI-001` | 已確認根目錄有 lightweight discovery command；其 clean-environment dependency gap 目前另由 `KI-005` 追蹤 | `python -m unittest discover -s tests` | 2026-09-15 | `.codex/workflows.md`、`tests/test_project_docs.py` |
+| `KI-001` | 已確認根目錄有 lightweight discovery command；其 clean-environment dependency gap 已由 `KI-005` 完成 Linux CPU 範圍驗收 | `python -m unittest discover -s tests` | 2026-09-15 | `.codex/workflows.md`、`tests/test_project_docs.py` |
 | `KI-004` | 修正 Python mapping 語法與部署範例 placeholder；將 CSS 與資料片段以真實副檔名重新分類，而非偽裝成 Python；移除 legacy FTP 範例的連線資料與 import-time 行為，改為明確拒絕網路操作的 inert compatibility stubs，未建立新網路功能 | `python -m compileall TCFMain.py TCF_Params DatasetConverter BertScript text_category_profiler` exits 0；`python -m unittest tests.test_repository_compile_gate` | 2026-09-17 | `tests/test_repository_compile_gate.py` 與 KI-004 blocker corrections |
+
+### `KI-005` — GPUtil 根依賴宣告已補齊，完整根依賴驗收已完成
+
+- 首次確認日期與環境：2026-10-01，PR #119 Codex review 的乾淨安裝環境。
+- 最小重現方式或證據位置：修正前依根 `requirements.txt` 建立環境後執行 `python -m unittest discover -s tests`；`tests/test_df_utils.py` 載入 `text_category_profiler.data.df_utils`，再到 `text_category_profiler.core.utilities` 的 unconditional `import GPUtil`。
+- 預期與實際行為：repository-wide lightweight discovery 原先被文件描述為可直接使用的 dependency-light gate；實際修正前產生 2 個 `ModuleNotFoundError: No module named 'GPUtil'`；根依賴已補 GPUtil；PR #145 的 fresh Python 3.11 targeted deps Hosted run `41024022467` 完整執行 912 tests OK（skipped=2），但沒有安裝全 root requirements。為重現可移除該 run 已顯示的 `GPUtil`、`pymongo`、`pytz` 等套件，兩個 DataFrame 測試會出 dependency errors。
+- 影響、嚴重度與受影響範圍：Low；不代表本次 PackageImport/path migration 回歸，但會阻止以乾淨 `requirements.txt` 環境取得 repository-wide clean PASS evidence。
+- 已知 workaround 及其不足：已有 Hosted targeted dependency set 的完整 unittest discovery 912 OK（2 opt-in SKIP）與 artifact `12963076869`；仍不能取代全 root requirements 安裝、模型/GPU runtime 或最後合併後最新 main 的獨立驗收。
+- 修復條件：明確決定並實作 dependency policy（根依賴宣告已補上 `GPUtil`；另外可評估是否解耦不需要 GPU probe 的 lightweight import path），並取得 fresh repository-wide discovery PASS。
+- 2026-12-08 resolution: exact merged main `d161834beaeab0ea75d108f1c8c9ada28142b4c4`, isolated Hosted run `47864656796`, two clean Linux x86-64 Python 3.11 CPU runners (EPYC 9V74 / 7763). Host-appropriate CPU torch then full root requirements without pandas/scipy/dateutil overrides; pip check PASS, pandas 3.1.2, NumPy 2.4.6, torch 2.15.0+cpu, Tulip 6.0.0. Native Louvain + Layer A 2/2 PASS, full discovery each 2173 tests / 2150 PASS / 23 SKIP / 0 FAIL, tracked root integrity PASS. The prior targeted evidence is historical. No claim for Windows, real models/GPU or production WorkPool.
+- 狀態：Resolved（原始 clean-environment dependency gap；Linux CPU scope）。
 
 ### `KI-007` — Windows/Anaconda Dash 匯入時的舊 comm 相容性
 

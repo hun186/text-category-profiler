@@ -205,10 +205,10 @@ def dfListToXLS(dfList, OutputFN="dfListToXLSOutput.xlsx", excelindex=False,
                         if len(series) == 0:
                             max_len = len(str(series.name)) + 1
                         else:
-                            max_len = max((
-                                series.astype(str).map(len).max(),  # data width
-                                len(str(series.name))  # header width
-                                )) + 1
+                            # pandas 3 preserves missing values in astype(str).
+                            # Measure each Python string representation directly.
+                            data_width = series.map(lambda value: len(str(value))).max()
+                            max_len = max(len(str(series.name)), data_width) + 1
                         #print("idx,max_len b4",idx,max_len)
                         max_len = min(max_len,MaxColWidth) #控制最大寬度
                         #print("max_len af",max_len)
@@ -739,7 +739,7 @@ def DictRowsListToDF(
     if start_time is None:
         start_time = time.time()
     #去除空列
-    rows_list = list(filter((None).__ne__, rows_list))
+    rows_list = [row for row in rows_list if row is not None]
     random.shuffle(rows_list)
     key_values("Rows to DataFrame", [
         ("rows", len(rows_list)),

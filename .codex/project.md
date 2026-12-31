@@ -54,6 +54,7 @@
 | `ClassesTree/` | 類別樹與標籤工具；`data/TopicTree.csv` 為類別關係、`data/ClassTable.csv` 為中文名稱／說明／備註的獨立權威檔 | 修改 taxonomy、label tree、顯示 metadata、圖形視覺化 |
 | `TextClassificationDatasetOptimization/` | 保留主系統訓練集 PoC、推論結果評估及文件；AI 提詞、正文取得、AI 專用審核及自我迭代歸 Auto-Collector | 主系統只負責通用 taxonomy 使用與資料契約；不得重新引入爬文或 AI 工作流 |
 | `text_category_profiler/` | 依 `core`、`data`、`concurrency`、`pipeline`、`text`、`visualization`、`integrations` 分流的共用 utilities | 修改跨模組共用行為、檔案系統、SQLite、多程序或外部整合工具 |
+| `research/`、`CITATION.cff` | TRR-001 等研究成果的引用、版本、證據及典藏索引；與軟體發布、資料集及模型分離 | 研究文件、DOI、公開紀錄與引用資訊 |
 | `tests/` | 不依賴模型/資料的輕量功能測試 | 修改 console helper、README/requirements 契約或可無副作用測試的 utility |
 | `.codex/` | Codex current-state 記憶與路由 | 任務前後同步專案事實、流程、架構與契約 |
 

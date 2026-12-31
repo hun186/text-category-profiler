@@ -16,6 +16,22 @@ class VisualizationStageTests(unittest.TestCase):
     def setUp(self):
         self.stage = importlib.import_module("BertScript.visualization_stage")
 
+    def test_stage4_treemap_exports_belong_to_current_dataset(self):
+        source = Path("BertScript/Test_result_Vis.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        calls = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name)
+                 and node.func.id == "LevelDVisProcessor"]
+        self.assertTrue(calls)
+        for call in calls:
+            with self.subTest(line=call.lineno):
+                output = next((kw.value for kw in call.keywords
+                               if kw.arg == "VisOutputSubDir"), None)
+                self.assertIsNotNone(output)
+                self.assertEqual(ast.dump(output), ast.dump(ast.parse(
+                    'os.path.join(datasetDir, "LDVisual_")', mode="eval").body))
+
     def test_tulip_windows_dll_preflight_rejects_dot_without_mutating_path(self):
         original = r"C:\Windows\system32;.;D:\AIProjects\bin"
         with mock.patch.dict(os.environ, {"PATH": original}):
